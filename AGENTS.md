@@ -202,9 +202,19 @@ Summary of what exists; do not regress these:
 
 ## Input Compatibility Notes
 
-- Wired keyboard input:
-  - USB HID host over onboard OTG port is active on ESP32-P4 builds.
-  - BLE and wired USB keyboard inputs run in parallel; keep both queue pumps in
+- Wired USB keyboard input is NOT supported on the CrowPanel Advanced 9":
+  - The `usb_hid_host.cpp` module still compiles and initializes, but the board's
+    USB2.0 Type-C port (J16) is wired as a USB *device* port. `+VBUS2` is
+    Schottky-diode-fed into the system 5V rail (VBUS input only), with no VBUS
+    output switch and no host `DRVVBUS` routing, so it cannot power or enumerate
+    a downstream keyboard. J16 D+/D- go to P4 pads 49/50 (HS/UTMI controller [0],
+    the library default), but the surrounding circuit is device-oriented;
+    Elecrow's own USB example runs this port in TinyUSB device mode.
+  - This is NOT a chip-revision issue. Rev 1.x supports USB host; rev-gated USB
+    code (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`) only concerns D+/D- pulldown
+    ownership on rev >= 3 and is correct for this silicon. Do not chase a
+    firmware fix; enabling wired USB host needs a board hardware modification.
+  - Use BLE keyboard input. Keep the BLE queue pump in the
     `main/console_base.cpp` main loop.
 
 - ESC can be keyboard-specific:

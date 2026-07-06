@@ -2,10 +2,11 @@
 
 ## Downstream Integration Note (DumbESPty)
 
-In DumbESPty, this WireGuard component is unchanged functionally for the new
-keyboard feature. Wired keyboard support was added in the main application via
-USB OTG HID host (`main/usb_hid_host.cpp`) and operates in parallel with BLE
-keyboard input.
+In DumbESPty, this WireGuard component is unchanged functionally. Keyboard input
+is provided via BLE HID (`main/ble_hid_host.cpp`). Wired USB keyboard input is
+not supported on the CrowPanel Advanced 9" (its USB Type-C port is wired as a
+device port); the `usb_hid_host.cpp` module remains in the build but is
+non-functional on that board.
 
 This project is a C implementation of the [WireGuard&reg;](https://www.wireguard.com/) protocol intended to be used with the [lwIP IP stack](https://www.nongnu.org/lwip/)
 

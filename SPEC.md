@@ -7,7 +7,6 @@ DumbESPty is an ESP32-P4 touch LCD terminal platform. The primary/default board 
 - Wi-Fi station connectivity
 - Tailscale overlay networking (tailnet reachability)
 - BLE HID keyboard input
-- USB OTG HID keyboard input (wired)
 - VT100/xterm-style color terminal emulation rendered to LVGL canvas
 - SSHv2 client transport via libssh2
 
@@ -33,8 +32,12 @@ LazyVim rendering stability.
 - Go-based SSH servers (x/crypto/ssh, wish/charm) are now compatible:
   terminal dimensions are sent inside `pty-req` and no separate
   `window-change` request is issued during session startup.
-- Wired USB keyboard input over onboard OTG host port is supported.
-- BLE and wired USB keyboard inputs can be used in parallel.
+- Wired USB keyboard input is NOT supported on the CrowPanel Advanced 9". The
+  board's USB2.0 Type-C port (J16) is wired as a USB device port (VBUS input
+  only, diode-fed into the 5V rail; no VBUS output switch, no host `DRVVBUS`
+  routing), so it cannot power or enumerate a downstream keyboard. Chip
+  revision is not the cause (rev 1.x supports USB host); the limitation is the
+  board's port wiring. See "USB HID Host" section below.
 
 ## SSH Authentication & Trust
 
@@ -187,14 +190,12 @@ console_base.cpp
   -> wifi_mgr (station management)
   -> tailscale_mgr (overlay networking + tailnet status)
   -> ble_hid_host (keyboard input)
-  -> usb_hid_host (wired keyboard input)
   -> display backend (crowpanel_display_p4 primary / waveshare_display[_p4]) (+ ch422g on Waveshare)
   -> power_mgr (idle low-power / backlight management)
 ```
 
 Main loop responsibilities:
 - process BLE queue
-- process USB HID queue
 - process Wi-Fi queue
 - process Tailscale queue
 - process SSH RX queue
@@ -337,13 +338,30 @@ Stability hardening:
 - FN-layer ESC compatibility path for keyboards that emit vendor-style short reports (e.g. `00 80 00`)
 - HID usage table corrected to preserve index alignment (including required `0x32` placeholder) so punctuation keys map correctly
 
-### USB HID Host (`main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`)
+### USB HID Host (`main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`) — NON-FUNCTIONAL on CrowPanel Advanced 9"
 
-- Initializes USB Host and USB HID host driver on ESP32-P4
-- Handles wired keyboard connect/disconnect events from OTG host stack
-- Decodes boot keyboard reports and maps keys into shell input stream
-- Reuses control/navigation mappings used by BLE keyboard path
-- Supports concurrent input with BLE keyboard path
+- The module still compiles into the P4 build (USB host install, HID boot-keyboard
+  parsing, keymap shared with the BLE path), but wired USB keyboards do not work
+  on the CrowPanel Advanced 9" for a hardware reason.
+- Board hardware analysis (Elecrow schematic V1.2):
+  - J16 (USB2.0 Type-C) D+/D- route to ESP32-P4 pads 49/50 (dedicated USB
+    analog pins), which belong to USB-DWC controller [0] (High-Speed/UTMI PHY).
+    The library default `peripheral_map == 0` correctly selects this controller.
+  - `+VBUS2` (J16 VBUS) is Schottky-diode-fed *into* `VCC5V`/`VCC5V_IN`
+    (D007/D008). VBUS on this port is an INPUT: the port is designed to receive
+    5V from an upstream host, not to source it. There is no VBUS output load
+    switch and no host `DRVVBUS` net.
+  - Consequently the port cannot power a directly connected keyboard, and even
+    with a self-powered hub it does not operate as a host bus.
+  - Elecrow's own USB example (`Lesson06-USB2.0/bsp_usb.c`) drives this port in
+    TinyUSB *device* mode (the panel enumerates as a HID mouse to a PC),
+    confirming J16 is a device port by design.
+- Chip revision is NOT the cause. This unit is ESP32-P4 rev 1.x; rev < 3 handles
+  the host-mode D+/D- 15k pulldowns in hardware and fully supports USB host. The
+  only rev-gated USB code (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`) concerns pulldown
+  ownership on rev >= 3 and is correctly configured for this silicon.
+- Resolution: use a BLE keyboard. Enabling wired USB host would require a board
+  hardware modification (a VBUS output switch on J16 and host ID/VBUS handling).
 
 ### Status Menu UI (`main/ui_status_menu.cpp`, `main/ui_status_menu.hpp`)
 
