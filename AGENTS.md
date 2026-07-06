@@ -7,14 +7,16 @@ this repository.
 
 - Project: `DumbESPty`
 - Primary branch for active work: `master`
-- Hardware target: ESP32-P4 (primary), ESP32-S3 (legacy path)
-- Typical flash port: `/dev/ttyACM0`
+- Hardware target: ESP32-P4. Primary/default board: Elecrow CrowPanel
+  Advanced 9" (1024x600 IPS, Wi-Fi 6). Secondary board: Waveshare
+  ESP32-P4-WIFI6-Touch-LCD-7B. Legacy path: ESP32-S3.
+- Typical flash port: `/dev/ttyACM0` (also seen as `/dev/ttyUSB0`)
 - Current goal: keep terminal rendering stable for LazyVim while executing the
   phased SSH compatibility plan toward Linux-like server/auth coverage.
 
 ## Build and Flash
 
-Use this exact flow unless the user says otherwise:
+Default build (primary CrowPanel Advanced 9" board):
 
 ```bash
 export IDF_PATH="$HOME/projects/esp-idf"
@@ -22,6 +24,16 @@ export IDF_PATH="$HOME/projects/esp-idf"
 idf.py build
 idf.py -p /dev/ttyACM0 flash
 ```
+
+Secondary Waveshare 7" board (layer the Waveshare overlay):
+
+```bash
+idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32p4;sdkconfig.defaults.waveshare_p4_7" build
+idf.py -p /dev/ttyACM0 flash
+```
+
+Board can also be switched via `idf.py menuconfig` ->
+`DumbESPty Board Selection`.
 
 Optional monitor:
 
@@ -50,8 +62,11 @@ Core modules in active use:
 - `main/ble_hid_host.cpp`, `main/ble_hid_host.hpp`
 - `main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`
 - `main/coex_manager.cpp`, `main/coex_manager_stub.cpp`, `main/coex_manager.hpp`
-- `main/waveshare_display_p4.cpp`, `main/include/waveshare_display.hpp`
-- `main/ch422g_init.cpp`, `main/include/ch422g_init.hpp`
+- `main/crowpanel_display_p4.cpp` (primary board display backend)
+- `main/waveshare_display_p4.cpp` (secondary Waveshare P4 backend),
+  `main/waveshare_display.cpp` (legacy S3 RGB backend),
+  `main/include/waveshare_display.hpp` (shared display interface)
+- `main/ch422g_init.cpp`, `main/include/ch422g_init.hpp` (Waveshare IO-expander)
 
 Active font assets:
 - `main/fonts/cozette_bdf_13.c`

@@ -77,6 +77,10 @@ static i2c_master_bus_handle_t get_touch_i2c_bus(void) {
     };
 
     static const i2c_pin_pair candidates[] = {
+#if CONFIG_DUMBESPTY_BOARD_CROWPANEL_ADV_9
+        // Elecrow CrowPanel Advanced 9": GT911 on I2C SDA45/SCL46. Probe first.
+        {GPIO_NUM_45, GPIO_NUM_46},
+#endif
         {GPIO_NUM_7, GPIO_NUM_8},
         {GPIO_NUM_8, GPIO_NUM_9},
         {GPIO_NUM_6, GPIO_NUM_7},
@@ -361,11 +365,19 @@ static esp_err_t touch_init_internal(void) {
         esp_lcd_touch_config_t touch_cfg = {};
         touch_cfg.x_max = SCREEN_W;
         touch_cfg.y_max = SCREEN_H;
+#if CONFIG_DUMBESPTY_BOARD_CROWPANEL_ADV_9
+        // Elecrow CrowPanel Advanced 9": GT911 reset GPIO40, INT GPIO42.
+        touch_cfg.rst_gpio_num = GPIO_NUM_40;
+        touch_cfg.int_gpio_num = GPIO_NUM_42;
+#else
         touch_cfg.rst_gpio_num = GPIO_NUM_NC;
         touch_cfg.int_gpio_num = GPIO_NUM_NC;
+#endif
         touch_cfg.levels.reset = 0;
         touch_cfg.levels.interrupt = 0;
         touch_cfg.flags.swap_xy = 0;
+        // CrowPanel display driver now uses native orientation (no rotation),
+        // so touch needs no mirroring to match.
         touch_cfg.flags.mirror_x = 0;
         touch_cfg.flags.mirror_y = 0;
         touch_cfg.driver_data = &gt911_cfg;

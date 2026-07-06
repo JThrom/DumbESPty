@@ -16,8 +16,12 @@ set(srcs
 )
 
 if(IDF_TARGET STREQUAL "esp32p4")
+    if(CONFIG_DUMBESPTY_BOARD_CROWPANEL_ADV_9)
+        list(APPEND srcs "crowpanel_display_p4.cpp")
+    else()
+        list(APPEND srcs "waveshare_display_p4.cpp")
+    endif()
     list(APPEND srcs
-        "waveshare_display_p4.cpp"
         "coex_manager_stub.cpp"
         "ble_hid_host.cpp"
         "usb_hid_host.cpp"

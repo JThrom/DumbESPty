@@ -422,17 +422,64 @@ void shell_get_hidden_input(void (*callback)(const char *)) {
     input_buf[0] = '\0';
 }
 
+// Tokenize a command line into argv, honoring double and single quotes so
+// that arguments containing spaces (e.g. a Wi-Fi SSID like "My Network") are
+// kept as a single token. Quotes are stripped; a backslash escapes the next
+// character. Tokens are built in-place inside `buf`.
+static int tokenize_command(char *buf, char **argv, int max_args) {
+    int argc = 0;
+    char *rd = buf;   // read cursor
+    while (*rd && argc < max_args) {
+        // Skip leading separators (spaces / tabs).
+        while (*rd == ' ' || *rd == '\t') rd++;
+        if (!*rd) break;
+
+        char *wr = rd;        // write cursor for the compacted token
+        char *tok = wr;       // start of this token
+        char quote = 0;       // active quote char, or 0
+
+        while (*rd) {
+            char c = *rd;
+            if (quote) {
+                if (c == quote) {
+                    quote = 0;
+                    rd++;
+                } else if (c == '\\' && quote == '"' && rd[1]) {
+                    // Allow \" and \\ inside double quotes.
+                    rd++;
+                    *wr++ = *rd++;
+                } else {
+                    *wr++ = *rd++;
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+                rd++;
+            } else if (c == '\\' && rd[1]) {
+                rd++;
+                *wr++ = *rd++;
+            } else if (c == ' ' || c == '\t') {
+                // Consume the separator BEFORE terminating the token, so the
+                // outer separator-skip resumes past it. (When wr == rd the
+                // terminator would otherwise overwrite this separator and stall
+                // the scan on the very next token.)
+                rd++;
+                break;
+            } else {
+                *wr++ = *rd++;
+            }
+        }
+        *wr = '\0';
+        argv[argc++] = tok;
+    }
+    return argc;
+}
+
 static void execute_command(const char *line) {
     char buf[INPUT_BUF_SIZE];
     snprintf(buf, sizeof(buf), "%s", line);
 
     char *argv[CMD_MAX_ARGS];
-    int argc = 0;
-    char *token = strtok(buf, " ");
-    while (token && argc < CMD_MAX_ARGS) {
-        argv[argc++] = token;
-        token = strtok(NULL, " ");
-    }
+    int argc = tokenize_command(buf, argv, CMD_MAX_ARGS);
     if (argc == 0) return;
 
     for (int i = 0; i < cmd_count; i++) {
@@ -832,7 +879,11 @@ static void cmd_about_handler(int argc, char **argv) {
     // DEVICE
     about_section(TN_ORANGE, "DEVICE");
     #if CONFIG_IDF_TARGET_ESP32P4
+    #if CONFIG_DUMBESPTY_BOARD_CROWPANEL_ADV_9
+    about_row(TN_ORANGE, "Product", "CrowPanel Advanced 9\" ESP32-P4 HMI");
+    #else
     about_row(TN_ORANGE, "Product", "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B");
+    #endif
     #else
     about_row(TN_ORANGE, "Product", "Waveshare ESP32-S3-Touch-LCD-7");
     #endif
@@ -840,16 +891,29 @@ static void cmd_about_handler(int argc, char **argv) {
     about_row(TN_ORANGE, "Author", "Jason Throm");
     about_row(TN_ORANGE, "GitHub", "https://github.com/JThrom/DumbESPty");
     about_row(TN_ORANGE, "License", "GNU/GPL v2");
+    #if CONFIG_IDF_TARGET_ESP32P4
+    #if CONFIG_DUMBESPTY_BOARD_CROWPANEL_ADV_9
+    static const char *panel_label = "9\" IPS MIPI panel";
+    #else
+    static const char *panel_label = "7\" MIPI panel";
+    #endif
+    #else
+    static const char *panel_label = "7\" RGB panel";
+    #endif
     if (term) {
         char display_val[96];
         snprintf(display_val, sizeof(display_val),
-                 "7\" RGB panel \xe2\x80\xa2 grid %dx%d \xe2\x80\xa2 cell %dx%d",
-                 term->cols, term->rows, term->font_w, term->font_h);
+                 "%s \xe2\x80\xa2 grid %dx%d \xe2\x80\xa2 cell %dx%d",
+                 panel_label, term->cols, term->rows, term->font_w, term->font_h);
         about_row(TN_ORANGE, "Display", display_val);
     } else {
-        about_row(TN_ORANGE, "Display", "7\" RGB panel");
+        about_row(TN_ORANGE, "Display", panel_label);
     }
+    #if CONFIG_DUMBESPTY_BOARD_CROWPANEL_ADV_9
+    about_row(TN_ORANGE, "I/O expander", "none (CrowPanel)");
+    #else
     about_row(TN_ORANGE, "I/O expander", "CH422G (I2C init path enabled)");
+    #endif
 
     // SYSTEM
     about_section(TN_BLUE, "SYSTEM");

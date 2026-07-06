@@ -4,6 +4,28 @@ All notable changes to DumbESPty are documented in this file.
 
 ## [Unreleased]
 
+### Added (Board Support) - 2026-07
+- Added the Elecrow CrowPanel Advanced 9" ESP32-P4 HMI (1024x600 IPS touch,
+  Wi-Fi 6) as a supported target and made it the **primary/default board**:
+  - new Kconfig board selector `DumbESPty Board Selection` (default CrowPanel),
+  - new display backend `main/crowpanel_display_p4.cpp` (EK79007 MIPI-DSI,
+    no CH422G, GT911 touch on I2C SDA45/SCL46 RST40/INT42, backlight PWM on
+    GPIO31 active-high, native orientation),
+  - P4 defaults (`sdkconfig.defaults.esp32p4`) now target CrowPanel (16MB
+    flash, default brownout level).
+- The Waveshare ESP32-P4-WIFI6-Touch-LCD-7B is now the **secondary** board,
+  built via an overlay:
+  `-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32p4;sdkconfig.defaults.waveshare_p4_7"`
+  (32MB flash, lowered brownout level for its USB->battery power-path dip).
+- The `about` command's DEVICE section now reflects the selected board
+  (product string, panel label, and IO-expander line).
+
+### Changed (Shell) - 2026-07
+- Command-line tokenizer is now quote-aware (`"..."` / `'...'`, backslash
+  escapes) so arguments with spaces (e.g. a Wi-Fi SSID like `My Network`)
+  parse as a single token. `wifi connect`/`wifi forget` also reassemble an
+  unquoted multi-word SSID.
+
 ### Added (Terminal/Theming) - 2026-06
 - Configurable default terminal text color:
   - new status-menu slider selects an xterm/ANSI 256-color index (`0`-`255`),
