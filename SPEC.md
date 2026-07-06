@@ -2,7 +2,7 @@
 
 ## Overview
 
-DumbESPty is a Waveshare 7 inch touch LCD terminal platform powered primarily by ESP32-P4 (legacy path on ESP32-S3). This project is a new take on an old dumb terminal console. It combines a color terminal interface with a simple shell and SSH client so your terminal experience can go with you anywhere.  
+DumbESPty is an ESP32-P4 touch LCD terminal platform. The primary/default board is the Elecrow CrowPanel Advanced 9" (1024x600 IPS, Wi-Fi 6); the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B is a secondary supported board (legacy path on ESP32-S3). This project is a new take on an old dumb terminal console. It combines a color terminal interface with a simple shell and SSH client so your terminal experience can go with you anywhere.  
 
 - Wi-Fi station connectivity
 - Tailscale overlay networking (tailnet reachability)
@@ -17,7 +17,8 @@ LazyVim rendering stability.
 
 ## Current Status
 
-- Active hardware target for current work: ESP32-P4-WIFI6-Touch-LCD-7B.
+- Primary/default board: CrowPanel Advanced 9" (ESP32-P4). Secondary board:
+  Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (built via the Waveshare overlay).
 - Build baseline: ESP-IDF 6.1.
 - Terminal geometry derives from display resolution at runtime.
   - P4 baseline: `1024x600` -> `128x40` grid at cell `8x15`.
@@ -187,7 +188,7 @@ console_base.cpp
   -> tailscale_mgr (overlay networking + tailnet status)
   -> ble_hid_host (keyboard input)
   -> usb_hid_host (wired keyboard input)
-  -> waveshare_display/ch422g (display + control lines)
+  -> display backend (crowpanel_display_p4 primary / waveshare_display[_p4]) (+ ch422g on Waveshare)
   -> power_mgr (idle low-power / backlight management)
 ```
 
@@ -657,6 +658,10 @@ identically from a clean checkout without that tree. Commit or vendor the
 fork before relying on fresh clones.
 
 ## Power-Path / USB->Battery Handover Reboot (2026-06)
+
+> Applies to the secondary Waveshare ESP32-P4-WIFI6-Touch-LCD-7B board only
+> (its specific charger/power-path topology). The primary CrowPanel Advanced
+> 9" board has a different power path and uses the default brownout level.
 
 ### Symptom
 

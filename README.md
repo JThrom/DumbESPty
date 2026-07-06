@@ -22,7 +22,7 @@ Name meaning:
 
 ## Overview
 
-DumbESPty is a portable, color dumb-terminal style system built for Waveshare 7-inch ESP32 touch display boards, with primary active work on ESP32-P4-WIFI6-Touch-LCD-7B. It combines:
+DumbESPty is a portable, color dumb-terminal style system built for ESP32-P4 touch display boards. The primary/default target is the Elecrow CrowPanel Advanced 9-inch ESP32-P4 HMI (1024x600 IPS touch, Wi-Fi 6); the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B is a secondary supported board. It combines:
 
 - Wi-Fi station connectivity
 - Tailscale overlay networking (tailnet reachability for SSH targets)
@@ -36,6 +36,8 @@ Primary integration goal in the current phase: keep LazyVim rendering stable whi
 ## Current Status (2026-05)
 
 - ESP32-P4 build/flash baseline is stable on ESP-IDF 6.1.
+- Default target is the CrowPanel Advanced 9" (1024x600); the Waveshare 7"
+  board is selectable via a build overlay (see Build below).
 - Display geometry is now derived from panel resolution at runtime:
   - P4: `1024x600` panel -> terminal grid `128x40` at `8x15`.
 - Shell SSH command accepts both OpenSSH-like forms:
@@ -234,7 +236,7 @@ console_base.cpp
   -> tailscale_mgr (overlay networking + tailnet status)
   -> ble_hid_host (keyboard input)
   -> usb_hid_host (wired keyboard input)
-  -> waveshare_display/ch422g (display + control lines)
+  -> display backend (crowpanel_display_p4 primary / waveshare_display[_p4]) (+ ch422g on Waveshare)
 ```
 
 Main loop responsibilities:
@@ -262,8 +264,11 @@ Core modules in active use:
 - `main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`
 - `main/secret_vault.cpp`, `main/secret_vault.hpp`
 - `main/coex_manager.cpp`, `main/coex_manager_stub.cpp`, `main/coex_manager.hpp`
-- `main/waveshare_display_p4.cpp`, `main/include/waveshare_display.hpp`
-- `main/ch422g_init.cpp`, `main/include/ch422g_init.hpp`
+- `main/crowpanel_display_p4.cpp` (primary board display backend),
+  `main/include/waveshare_display.hpp` (shared display interface)
+- `main/waveshare_display_p4.cpp` (secondary Waveshare P4 backend),
+  `main/waveshare_display.cpp` (legacy S3 RGB backend)
+- `main/ch422g_init.cpp`, `main/include/ch422g_init.hpp` (Waveshare IO-expander)
 
 ### Terminal (`main/terminal.cpp`, `main/terminal.hpp`)
 
@@ -388,13 +393,16 @@ ASCII title art is framed in a rounded box and styled with the Tokyo Night
 theme (LazyVim default palette), followed by sectioned, left-railed info.
 
 DEVICE section:
-- Product and MCU strings selected by build target (ESP32-P4 vs ESP32-S3)
+- Product and MCU strings selected by build target and board
+  (CrowPanel Advanced 9" primary / Waveshare P4 7" / legacy ESP32-S3)
 - DumbESPty version: runtime app metadata (currently `1.0.0`)
 - Author: `Jason Throm`
 - GitHub: `https://github.com/JThrom/DumbESPty`
 - License: `GNU/GPL v2`
-- Display details: `7-inch panel`, live terminal grid and cell size values
-- I/O expander: `CH422G (I2C init path enabled)`
+- Display details: panel label (e.g. `9" IPS MIPI panel`), live terminal grid
+  and cell size values
+- I/O expander: `none (CrowPanel)` on the primary board;
+  `CH422G (I2C init path enabled)` on the Waveshare board
 
 SYSTEM section:
 - MCU: target-dependent runtime string (ESP32-P4 or ESP32-S3)
@@ -445,7 +453,7 @@ Project/component declarations:
 
 ## Build, Flash, and Monitor
 
-Use this flow:
+The default build targets the primary board (CrowPanel Advanced 9"):
 
 ```bash
 export IDF_PATH="$HOME/projects/esp-idf"
@@ -460,15 +468,28 @@ Optional monitor:
 idf.py -p /dev/ttyACM0 monitor
 ```
 
-ESP32-P4 bring-up note (important):
+### Building for the secondary Waveshare 7" board
 
-- Waveshare ESP32-P4-WIFI6-Touch-LCD-7B reports `32MB` flash.
-- If image header is left at `8MB`, boot logs show:
-  - `Detected size(32768k) larger than the size in the binary image header(8192k)`
-- This project now pins P4 defaults to `32MB` in `sdkconfig.defaults.esp32p4`:
-  - `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`
-  - `CONFIG_ESPTOOLPY_FLASHSIZE="32MB"`
-- Keep these settings. This mismatch consumed multiple failed bring-up attempts previously.
+Layer the Waveshare overlay on top of the base defaults:
+
+```bash
+idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32p4;sdkconfig.defaults.waveshare_p4_7" build
+idf.py -p /dev/ttyACM0 flash
+```
+
+You can also switch boards interactively via
+`idf.py menuconfig` -> `DumbESPty Board Selection` -> `Target hardware board`.
+
+ESP32-P4 flash-size note (important):
+
+- The CrowPanel Advanced 9" (ESP32-P4NRW32) has `16MB` flash; P4 defaults pin
+  the image header to `16MB` in `sdkconfig.defaults.esp32p4`
+  (`CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y`).
+- The secondary Waveshare board has `32MB` flash; the Waveshare overlay
+  (`sdkconfig.defaults.waveshare_p4_7`) sets `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`.
+- Keep the header matched to the board. A header smaller than the physical
+  flash logs `Detected size(...) larger than the size in the binary image
+  header(...)` and consumed multiple failed bring-up attempts previously.
 
 ## Known-Good Baseline
 

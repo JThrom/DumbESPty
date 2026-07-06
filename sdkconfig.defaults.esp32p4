@@ -1,4 +1,8 @@
-# ESP-IDF 6.1.0 Project Configuration (ESP32-P4 bring-up)
+# ESP-IDF 6.1.0 Project Configuration (ESP32-P4).
+# Primary/default target: Elecrow CrowPanel Advanced 9". This file is applied
+# automatically for esp32p4 builds. For the secondary Waveshare board, layer
+# the Waveshare overlay:
+#   idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32p4;sdkconfig.defaults.waveshare_p4_7" build
 CONFIG_IDF_TARGET="esp32p4"
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
@@ -14,10 +18,16 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
 
-# Waveshare ESP32-P4-WIFI6-Touch-LCD-7B ships with 32MB flash.
-# Keep image header at 32MB so runtime flash-size warning stays gone.
-CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="32MB"
+# Primary/default board: Elecrow CrowPanel Advanced 9" (ESP32-P4NRW32,
+# 16MB flash, 32MB integrated PSRAM). Select the CrowPanel display driver,
+# touch pins and board-aware strings by default.
+CONFIG_DUMBESPTY_BOARD_CROWPANEL_ADV_9=y
+
+# CrowPanel ships with 16MB flash. Keep the image header at 16MB so the
+# runtime flash-size check matches the hardware.
+# (The secondary Waveshare board has 32MB; use the Waveshare overlay for it.)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
 
 # lwIP / sockets baseline
 CONFIG_LWIP_MAX_SOCKETS=16
@@ -38,20 +48,18 @@ CONFIG_ESP_HOSTED_ENABLE_ITWT=n
 CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=40000
 CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=y
 CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=y
+# CrowPanel V1.1+ wires the ESP32-C6 co-processor over 4-wire SDIO
+# (D0-D3 = IO17/16/15/14). If WiFi is unstable at 1-bit, enable 4-line mode:
+# CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
 
 # NimBLE host-only should use Hosted VHCI, not UART pins
 # CONFIG_BT_NIMBLE_TRANSPORT_UART is not set
 
-# Brownout detector: the board has no software power-path management, so when
-# USB is unplugged the onboard charger/power-path switches the system rail from
-# VBUS to the Li-ion battery. That handover causes a brief rail dip. At the
-# stock highest-sensitivity level (SEL_7) the brownout detector trips on that
-# dip and resets the chip even though the battery alone runs the board fine.
-# Lower the threshold so the transient switchover dip is tolerated while still
-# protecting against a genuine sustained undervoltage.
+# Brownout detector: keep the ESP-IDF default sensitivity (SEL_7) for the
+# primary CrowPanel board. The lowered-threshold workaround (SEL_5) is
+# specific to the Waveshare board's USB->battery power-path handover dip and
+# lives in the Waveshare overlay (sdkconfig.defaults.waveshare_p4_7).
 CONFIG_ESP_BROWNOUT_DET=y
-CONFIG_ESP_BROWNOUT_DET_LVL_SEL_5=y
-CONFIG_ESP_BROWNOUT_DET_LVL=5
 
 # LVGL
 CONFIG_LV_USE_GIF=y

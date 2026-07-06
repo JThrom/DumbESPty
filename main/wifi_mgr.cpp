@@ -80,6 +80,34 @@ static void copy_ssid_trimmed(const char *src, char *dst, size_t dst_len) {
     dst[n] = '\0';
 }
 
+// Join argv[from .. argc-1] with single spaces into `dst`, then trim trailing
+// whitespace. This lets an unquoted SSID with spaces (e.g. "My Network",
+// tokenized into several argv entries) be reassembled into one SSID. A quoted
+// SSID arrives as a single argv entry and passes through unchanged.
+static void join_ssid_args(int argc, char **argv, int from, char *dst, size_t dst_len) {
+    if (!dst || dst_len == 0) return;
+    dst[0] = '\0';
+    if (from >= argc) return;
+
+    size_t pos = 0;
+    for (int i = from; i < argc && pos < dst_len - 1; i++) {
+        if (i > from && pos < dst_len - 1) {
+            dst[pos++] = ' ';
+        }
+        pos += snprintf(dst + pos, dst_len - pos, "%s", argv[i]);
+        if (pos >= dst_len - 1) {
+            pos = dst_len - 1;
+            break;
+        }
+    }
+    dst[pos] = '\0';
+
+    // Trim trailing whitespace (leading handled by tokenizer already).
+    while (pos > 0 && isspace((unsigned char)dst[pos - 1])) {
+        dst[--pos] = '\0';
+    }
+}
+
 static void vault_key_for_ssid_v1(const char *ssid, char *out, size_t out_len) {
     snprintf(out, out_len, "wifi/%s", ssid);
 }
@@ -641,16 +669,14 @@ void cmd_wifi(int argc, char **argv) {
     } else if (strcmp(argv[1], "connect") == 0) {
         if (argc < 3) {
             shell_print("\r\n  usage: wifi connect <ssid>\r\n");
+            shell_print("\r\n  tip: SSIDs with spaces work unquoted (wifi connect My Network)\r\n");
+            shell_print("\r\n       or quoted (wifi connect \"My Network\")\r\n");
             shell_print("\r\n  tip: use TAB for saved SSID completion\r\n");
-            return;
-        }
-        if (argc >= 4) {
-            shell_print("\r\n  usage: wifi connect <ssid>\r\n");
             return;
         }
 
         char ssid[33];
-        copy_ssid_trimmed(argv[2], ssid, sizeof(ssid));
+        join_ssid_args(argc, argv, 2, ssid, sizeof(ssid));
         if (!ssid[0]) {
             shell_print("\r\n  usage: wifi connect <ssid>\r\n");
             return;
@@ -682,7 +708,7 @@ void cmd_wifi(int argc, char **argv) {
             return;
         }
         char ssid[33];
-        copy_ssid_trimmed(argv[2], ssid, sizeof(ssid));
+        join_ssid_args(argc, argv, 2, ssid, sizeof(ssid));
         if (!ssid[0]) {
             shell_print("\r\n  usage: wifi forget <ssid>\r\n");
             return;
