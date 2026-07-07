@@ -27,7 +27,6 @@ DumbESPty is a portable, color dumb-terminal style system built for ESP32-P4 tou
 - Wi-Fi station connectivity
 - Tailscale overlay networking (tailnet reachability for SSH targets)
 - BLE HID keyboard input
-- USB OTG HID keyboard input (wired keyboard on onboard OTG port)
 - VT100/xterm-style color terminal emulation rendered via LVGL
 - SSHv2 transport via libssh2
 
@@ -113,8 +112,6 @@ Phase 5 - Linux-like UX Polish
   lines capped at 30 characters.
 - Touch status menu with quick access to Wi-Fi and BLE state.
 - Status menu now includes Tailscale connectivity state and display brightness slider control.
-- Wired USB keyboard support over onboard USB OTG host port.
-- Parallel keyboard input path: BLE HID and wired USB HID can be used together.
 - Expanded BLE keyboard management UI:
   - scan for keyboards,
   - pair by list selection,
@@ -209,9 +206,12 @@ Current note:
 
 Behavior notes:
 
-- Wired USB keyboard input is active when a compatible keyboard is connected to
-  the onboard OTG port.
-- BLE and wired USB keyboard input paths run in parallel.
+- Wired USB keyboard input is NOT supported on the CrowPanel Advanced 9". The
+  board's USB2.0 Type-C port (J16) is wired as a USB *device* port (VBUS is an
+  input, diode-fed into the system 5V rail; there is no VBUS output switch and
+  no host `DRVVBUS` routing), so it cannot power or enumerate a downstream
+  keyboard. Elecrow's own USB example runs this port in TinyUSB *device* mode.
+  Use a BLE keyboard instead.
 - Only one BLE keyboard is persisted at a time.
 - Pairing data is stored in NVS (`blehid` namespace), including address prefix and slot metadata.
 - Reconnect prefers full saved address when available, otherwise falls back to prefix-assisted scan/connect.
@@ -235,14 +235,12 @@ console_base.cpp
   -> wifi_mgr (station management)
   -> tailscale_mgr (overlay networking + tailnet status)
   -> ble_hid_host (keyboard input)
-  -> usb_hid_host (wired keyboard input)
   -> display backend (crowpanel_display_p4 primary / waveshare_display[_p4]) (+ ch422g on Waveshare)
 ```
 
 Main loop responsibilities:
 
 - Process BLE queue
-- Process USB HID queue
 - Process Wi-Fi queue
 - Process Tailscale queue
 - Process SSH RX queue
@@ -261,7 +259,6 @@ Core modules in active use:
 - `main/shell.cpp`, `main/shell.hpp`
 - `main/wifi_mgr.cpp`, `main/wifi_mgr.hpp`
 - `main/ble_hid_host.cpp`, `main/ble_hid_host.hpp`
-- `main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`
 - `main/secret_vault.cpp`, `main/secret_vault.hpp`
 - `main/coex_manager.cpp`, `main/coex_manager_stub.cpp`, `main/coex_manager.hpp`
 - `main/crowpanel_display_p4.cpp` (primary board display backend),
@@ -358,13 +355,18 @@ Rendering notes:
   - FN-layer ESC surrogate mapping,
   - HID usage index alignment (`0x32` placeholder)
 
-### USB HID Host (`main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`)
+### USB HID Host (`main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`) — NON-FUNCTIONAL on CrowPanel Advanced 9"
 
-- USB host + HID host initialization for wired keyboards on OTG port
-- Keyboard connect/disconnect event handling
-- Boot keyboard report parsing and key translation into shell input stream
-- Control/navigation mappings aligned with BLE path (`Ctrl+Shift+Up/Down`, arrows, delete)
-- Runs in parallel with BLE keyboard input path
+- The USB HID host module and its boot-keyboard keymap remain in the build, but
+  wired USB keyboards do not work on the CrowPanel Advanced 9". The board's
+  USB2.0 Type-C port (J16) is wired as a USB *device* port: `+VBUS2` is diode-fed
+  into the system 5V rail (input only), there is no VBUS output load switch, and
+  no host `DRVVBUS` routing. The port therefore cannot supply VBUS to or
+  enumerate a downstream keyboard, regardless of firmware. Elecrow's own USB
+  example (`Lesson06-USB2.0`) drives this port in TinyUSB *device* mode.
+- ESP32-P4 chip revision is not a factor: rev 1.x fully supports USB host; the
+  limitation is the board's port wiring, not the silicon.
+- Use a BLE keyboard for wired-free input.
 
 ### Wi-Fi Manager (`main/wifi_mgr.cpp`)
 
@@ -415,7 +417,7 @@ TERMINAL & CONNECTIVITY section:
 - Emulation: VT100/xterm, 256-color with a themable foreground
 - SSH transport: libssh2 version + non-blocking channel mode
 - Networking: Wi-Fi station + Tailscale overlay
-- Keyboard: BLE HID + USB OTG HID host
+- Keyboard: BLE HID
 - Console: USB serial
 
 ## Dependency Versions
@@ -502,7 +504,6 @@ ESP32-P4 flash-size note (important):
 
 - BLE keyboard may disconnect or appear paused during Wi-Fi connect and active SSH usage because coexistence management can intentionally pause scan/disconnect BLE while network activity is acquired.
 - After Wi-Fi/SSH transitions, some keyboards require a keypress to wake and trigger reconnect.
-- Wired USB keyboard input is independent of BLE pairing state and remains available when OTG keyboard is attached.
 - This behavior is currently expected in the active coexistence model; if keyboard input appears dead after SSH/Wi-Fi events, press any key to prompt reconnect.
 
 ## Using DumbESPty Inside tmux (truecolor / COLORTERM)

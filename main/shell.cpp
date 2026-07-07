@@ -941,7 +941,7 @@ static void cmd_about_handler(int argc, char **argv) {
         about_row(TN_PURPLE, "SSH", ssh_val);
     }
     about_row(TN_PURPLE, "Networking", "Wi-Fi station + Tailscale overlay");
-    about_row(TN_PURPLE, "Keyboard", "BLE HID + USB OTG HID host");
+    about_row(TN_PURPLE, "Keyboard", "BLE HID");
     about_row(TN_PURPLE, "Console", "USB serial");
 
     shell_print("\r\n  " TN_DARK "\xe2\x94\x82" TN_RESET "\r\n");
