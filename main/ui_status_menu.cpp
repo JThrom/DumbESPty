@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <strings.h>
 
+#include "battery_mgr.hpp"
 #include "ble_hid_host.hpp"
 #include "ch422g_init.hpp"
 #include "driver/i2c_master.h"
@@ -15,6 +16,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "power_mgr.hpp"
+#include "shell.hpp"
 #include "tailscale_mgr.hpp"
 #include "terminal.hpp"
 #include "waveshare_display.hpp"
@@ -137,6 +139,23 @@ static lv_color_t state_color(bool connected, bool transient) {
     if (connected) return lv_color_hex(0x2ECC71);
     if (transient) return lv_color_hex(0xF1C40F);
     return lv_color_hex(0xE74C3C);
+}
+
+// Battery color by remaining charge: green normally, yellow below 30%, red at
+// or below 10%. Green (0x2ECC71) / yellow (0xF1C40F) / red (0xE74C3C).
+static lv_color_t battery_level_color(uint8_t percent) {
+    if (percent <= 10) return lv_color_hex(0xE74C3C);
+    if (percent < 30) return lv_color_hex(0xF1C40F);
+    return lv_color_hex(0x2ECC71);
+}
+
+// Pick a battery glyph that roughly reflects the charge level.
+static const char *battery_level_glyph(uint8_t percent) {
+    if (percent >= 90) return LV_SYMBOL_BATTERY_FULL;
+    if (percent >= 65) return LV_SYMBOL_BATTERY_3;
+    if (percent >= 40) return LV_SYMBOL_BATTERY_2;
+    if (percent >= 15) return LV_SYMBOL_BATTERY_1;
+    return LV_SYMBOL_BATTERY_EMPTY;
 }
 
 // Maximum number of characters that fit on one line of the status menu.
@@ -298,7 +317,8 @@ static void ble_pick_event_cb(lv_event_t *e) {
 }
 
 static void brightness_slider_event_cb(lv_event_t *e) {
-    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    const lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) return;
     if (!s_brightness_slider || !s_brightness_label) return;
 
     const int percent = lv_slider_get_value(s_brightness_slider);
@@ -308,6 +328,12 @@ static void brightness_slider_event_cb(lv_event_t *e) {
     snprintf(line, sizeof(line), "Brightness: %d%%", percent);
     lv_label_set_text(s_brightness_label, line);
     s_last_brightness_percent = percent;
+
+    // Persist only when the drag finishes (RELEASED), not on every intermediate
+    // VALUE_CHANGED, to avoid hammering NVS/flash while sliding.
+    if (code == LV_EVENT_RELEASED) {
+        brightness_save(percent);
+    }
 }
 
 static void term_color_slider_event_cb(lv_event_t *e) {
@@ -411,6 +437,13 @@ esp_err_t ui_status_menu_init(lv_obj_t *parent) {
         return ret;
     }
 
+    // Battery monitor rides the same board I2C bus as the touch controller.
+    // Only the CrowPanel Advanced 9" carries the STC8H companion MCU; on other
+    // boards the probe simply fails and the battery UI stays hidden.
+    if (s_touch_i2c_bus) {
+        battery_mgr_init(s_touch_i2c_bus);
+    }
+
     s_menu = lv_obj_create(parent);
     lv_obj_set_size(s_menu, COLLAPSED_W, SCREEN_H);
     lv_obj_align(s_menu, LV_ALIGN_RIGHT_MID, 0, 0);
@@ -453,29 +486,31 @@ esp_err_t ui_status_menu_init(lv_obj_t *parent) {
     lv_obj_set_style_pad_all(s_collapsed, 0, 0);
     lv_obj_clear_flag(s_collapsed, LV_OBJ_FLAG_SCROLLABLE);
 
+    // Battery indicator at the very top, then the remaining status icons stacked
+    // directly below it.
     s_icon_batt = lv_label_create(s_collapsed);
     lv_label_set_text(s_icon_batt, LV_SYMBOL_BATTERY_FULL);
     lv_obj_set_style_text_font(s_icon_batt, lv_font_get_default(), 0);
     lv_obj_set_style_text_color(s_icon_batt, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_icon_batt, LV_ALIGN_TOP_RIGHT, -2, 52);
-
-    s_icon_ble = lv_label_create(s_collapsed);
-    lv_label_set_text(s_icon_ble, LV_SYMBOL_BLUETOOTH);
-    lv_obj_set_style_text_font(s_icon_ble, lv_font_get_default(), 0);
-    lv_obj_set_style_text_color(s_icon_ble, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_icon_ble, LV_ALIGN_TOP_MID, 0, 52);
+    lv_obj_align(s_icon_batt, LV_ALIGN_TOP_MID, 0, 8);
 
     s_icon_wifi = lv_label_create(s_collapsed);
     lv_label_set_text(s_icon_wifi, LV_SYMBOL_WIFI);
     lv_obj_set_style_text_font(s_icon_wifi, lv_font_get_default(), 0);
     lv_obj_set_style_text_color(s_icon_wifi, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_icon_wifi, LV_ALIGN_TOP_MID, 0, 8);
+    lv_obj_align(s_icon_wifi, LV_ALIGN_TOP_MID, 0, 30);
 
     s_icon_tailscale = lv_label_create(s_collapsed);
     lv_label_set_text(s_icon_tailscale, "TS");
     lv_obj_set_style_text_font(s_icon_tailscale, lv_font_get_default(), 0);
     lv_obj_set_style_text_color(s_icon_tailscale, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_icon_tailscale, LV_ALIGN_TOP_MID, 0, 30);
+    lv_obj_align(s_icon_tailscale, LV_ALIGN_TOP_MID, 0, 52);
+
+    s_icon_ble = lv_label_create(s_collapsed);
+    lv_label_set_text(s_icon_ble, LV_SYMBOL_BLUETOOTH);
+    lv_obj_set_style_text_font(s_icon_ble, lv_font_get_default(), 0);
+    lv_obj_set_style_text_color(s_icon_ble, lv_color_hex(0xE74C3C), 0);
+    lv_obj_align(s_icon_ble, LV_ALIGN_TOP_MID, 0, 74);
 
     s_expanded = lv_obj_create(s_menu);
     lv_obj_set_size(s_expanded, EXPANDED_W, SCREEN_H);
@@ -488,25 +523,29 @@ esp_err_t ui_status_menu_init(lv_obj_t *parent) {
     lv_obj_clear_flag(s_expanded, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_expanded, LV_OBJ_FLAG_HIDDEN);
 
+    // Battery sits at the very top of the expanded panel, above the terminal
+    // text-color slider control (which starts at y=34).
     s_status_batt = lv_label_create(s_expanded);
     lv_label_set_text(s_status_batt, "Battery: unavailable");
     lv_obj_set_style_text_color(s_status_batt, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_status_batt, LV_ALIGN_TOP_LEFT, 0, 200);
+    lv_obj_align(s_status_batt, LV_ALIGN_TOP_LEFT, 0, 8);
 
-    s_status_ble = lv_label_create(s_expanded);
-    lv_label_set_text(s_status_ble, "BLE HID: init");
-    lv_obj_set_style_text_color(s_status_ble, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_status_ble, LV_ALIGN_TOP_LEFT, 0, 176);
+    // WiFi is a two-line label (signal on line 1, SSID on line 2), so the
+    // items below it are shifted down to leave room for the extra line.
+    s_status_wifi = lv_label_create(s_expanded);
+    lv_label_set_text(s_status_wifi, "WiFi:\ninit");
+    lv_obj_set_style_text_color(s_status_wifi, lv_color_hex(0xE74C3C), 0);
+    lv_obj_align(s_status_wifi, LV_ALIGN_TOP_LEFT, 0, 128);
 
     s_status_tailscale = lv_label_create(s_expanded);
     lv_label_set_text(s_status_tailscale, "Tailscale: init");
     lv_obj_set_style_text_color(s_status_tailscale, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_status_tailscale, LV_ALIGN_TOP_LEFT, 0, 152);
+    lv_obj_align(s_status_tailscale, LV_ALIGN_TOP_LEFT, 0, 166);
 
-    s_status_wifi = lv_label_create(s_expanded);
-    lv_label_set_text(s_status_wifi, "WiFi: init");
-    lv_obj_set_style_text_color(s_status_wifi, lv_color_hex(0xE74C3C), 0);
-    lv_obj_align(s_status_wifi, LV_ALIGN_TOP_LEFT, 0, 128);
+    s_status_ble = lv_label_create(s_expanded);
+    lv_label_set_text(s_status_ble, "BLE HID: init");
+    lv_obj_set_style_text_color(s_status_ble, lv_color_hex(0xE74C3C), 0);
+    lv_obj_align(s_status_ble, LV_ALIGN_TOP_LEFT, 0, 190);
 
     s_ble_btn_scan = lv_button_create(s_expanded);
     lv_obj_set_size(s_ble_btn_scan, EXPANDED_W - 24, 28);
@@ -596,7 +635,9 @@ esp_err_t ui_status_menu_init(lv_obj_t *parent) {
         if (brightness < 5) brightness = 5;
         if (brightness > 100) brightness = 100;
         lv_slider_set_value(s_brightness_slider, brightness, LV_ANIM_OFF);
-        lv_obj_add_event_cb(s_brightness_slider, brightness_slider_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+        // LV_EVENT_ALL so the callback receives both VALUE_CHANGED (live apply)
+        // and RELEASED (persist to NVS); the callback filters the rest.
+        lv_obj_add_event_cb(s_brightness_slider, brightness_slider_event_cb, LV_EVENT_ALL, NULL);
 
         char line[32];
         snprintf(line, sizeof(line), "Brightness: %d%%", brightness);
@@ -634,9 +675,7 @@ void ui_status_menu_update(void) {
     const lv_color_t ble_color = state_color(ble_connected && ble_ready, ble_transient);
     const lv_color_t wifi_color = state_color(wifi_connected, wifi_transient);
     const lv_color_t tailscale_color = state_color(tailscale_connected, tailscale_enabled && tailscale_transient);
-    const lv_color_t batt_color = lv_color_hex(0xF1C40F);
 
-    lv_obj_set_style_text_color(s_icon_batt, batt_color, 0);
     lv_obj_set_style_text_color(s_icon_ble, ble_color, 0);
     lv_obj_set_style_text_color(s_icon_wifi, wifi_color, 0);
     lv_obj_set_style_text_color(s_icon_tailscale, tailscale_color, 0);
@@ -658,13 +697,21 @@ void ui_status_menu_update(void) {
     lv_label_set_text(s_status_ble, line);
     lv_obj_set_style_text_color(s_status_ble, ble_color, 0);
 
+    // Two-line WiFi status: line 1 shows the signal (RSSI), line 2 shows the
+    // SSID (or "disconnected"). Color still conveys connection state.
     if (wifi_connected) {
-        snprintf(line, sizeof(line), "WiFi: %s", wifi_mgr_get_ssid());
+        int rssi = 0;
+        char ssid_line[STATUS_LINE_MAX + 1];
+        snprintf(ssid_line, sizeof(ssid_line), "%s", wifi_mgr_get_ssid());
+        clamp_line(ssid_line);
+        if (wifi_mgr_get_rssi(&rssi)) {
+            snprintf(line, sizeof(line), "WiFi: (%d dBm)\n%s", rssi, ssid_line);
+        } else {
+            snprintf(line, sizeof(line), "WiFi:\n%s", ssid_line);
+        }
     } else {
-        snprintf(line, sizeof(line), "WiFi: disconnected");
+        snprintf(line, sizeof(line), "WiFi:\ndisconnected");
     }
-    capitalize_status_value(line);
-    clamp_line(line);
     lv_label_set_text(s_status_wifi, line);
     lv_obj_set_style_text_color(s_status_wifi, wifi_color, 0);
 
@@ -674,8 +721,33 @@ void ui_status_menu_update(void) {
     lv_label_set_text(s_status_tailscale, line);
     lv_obj_set_style_text_color(s_status_tailscale, tailscale_color, 0);
 
-    lv_label_set_text(s_status_batt, "Battery: unavailable");
-    lv_obj_set_style_text_color(s_status_batt, batt_color, 0);
+    // Battery: read the STC8H companion MCU (CrowPanel Advanced 9" only).
+    battery_status_t batt = {};
+    const bool batt_ok = battery_mgr_available() &&
+                         battery_mgr_read(&batt) == ESP_OK && batt.valid;
+    if (batt_ok) {
+        const bool charging = battery_mgr_state_is_charging(batt.state);
+        lv_obj_clear_flag(s_icon_batt, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_status_batt, LV_OBJ_FLAG_HIDDEN);
+
+        if (charging) {
+            // Charging: green battery body with a white lightning bolt.
+            lv_label_set_text(s_icon_batt, LV_SYMBOL_CHARGE);
+            lv_obj_set_style_text_color(s_icon_batt, lv_color_hex(0xFFFFFF), 0);
+            lv_label_set_text(s_status_batt, "Battery: charging");
+            lv_obj_set_style_text_color(s_status_batt, lv_color_hex(0x2ECC71), 0);
+        } else {
+            const lv_color_t color = battery_level_color(batt.level_percent);
+            lv_label_set_text(s_icon_batt, battery_level_glyph(batt.level_percent));
+            lv_obj_set_style_text_color(s_icon_batt, color, 0);
+            snprintf(line, sizeof(line), "Battery: %u%%", (unsigned)batt.level_percent);
+            lv_label_set_text(s_status_batt, line);
+            lv_obj_set_style_text_color(s_status_batt, color, 0);
+        }
+    } else {
+        lv_obj_add_flag(s_icon_batt, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_status_batt, LV_OBJ_FLAG_HIDDEN);
+    }
 
     if (s_brightness_slider && s_brightness_label) {
         int brightness = waveshare_display_get_brightness();

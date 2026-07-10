@@ -6,6 +6,7 @@
 #include "ssh_client.hpp"
 #include "tailscale_mgr.hpp"
 #include "terminal.hpp"
+#include "waveshare_display.hpp"
 #include <cstring>
 #include <cstdio>
 #include "wifi_mgr.hpp"
@@ -1543,6 +1544,36 @@ void idle_timeout_load(void) {
     uint32_t timeout_ms = POWER_IDLE_TIMEOUT_MS;
     if (nvs_get_u32(nvs, IDLE_TMO_KEY, &timeout_ms) == ESP_OK) {
         power_mgr_set_idle_timeout_ms(timeout_ms);
+    }
+    nvs_close(nvs);
+}
+
+// Display backlight brightness persistence (NVS "devicecfg"/"blpct", 0-100 u8).
+// The slider (ui_status_menu.cpp) calls brightness_save() when the user changes
+// it; brightness_load() re-applies the saved value at boot. Without this the
+// brightness always powered up at the hardcoded backend default (25%).
+static constexpr char BRIGHTNESS_KEY[] = "blpct";
+
+esp_err_t brightness_save(int percent) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    nvs_handle_t nvs = 0;
+    esp_err_t err = nvs_open(IDLE_CFG_NS, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(nvs, BRIGHTNESS_KEY, (uint8_t)percent);
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
+void brightness_load(void) {
+    if (!waveshare_display_brightness_supported()) return;
+    nvs_handle_t nvs = 0;
+    if (nvs_open(IDLE_CFG_NS, NVS_READONLY, &nvs) != ESP_OK) return;
+    uint8_t percent = 0;
+    if (nvs_get_u8(nvs, BRIGHTNESS_KEY, &percent) == ESP_OK) {
+        if (percent > 100) percent = 100;
+        waveshare_display_set_brightness(percent);
     }
     nvs_close(nvs);
 }

@@ -617,6 +617,14 @@ bool wifi_mgr_is_connected(void) {
     return connected;
 }
 
+bool wifi_mgr_get_rssi(int *rssi_dbm) {
+    if (!rssi_dbm || !connected) return false;
+    wifi_ap_record_t ap = {};
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return false;
+    *rssi_dbm = ap.rssi;
+    return true;
+}
+
 const char *wifi_mgr_get_ssid(void) {
     return current_ssid;
 }
@@ -627,6 +635,13 @@ void wifi_mgr_get_status(char *buf, size_t len) {
             snprintf(buf, len, "connected as %s", connect_ip);
         } else {
             snprintf(buf, len, "connected");
+        }
+        int rssi = 0;
+        if (wifi_mgr_get_rssi(&rssi)) {
+            size_t used = strlen(buf);
+            if (used < len) {
+                snprintf(buf + used, len - used, " (RSSI %d dBm)", rssi);
+            }
         }
     } else {
         snprintf(buf, len, "disconnected");

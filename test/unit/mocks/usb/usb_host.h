@@ -14,9 +14,14 @@ extern "C" {
 #define USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS    (1 << 0)
 #define USB_HOST_LIB_EVENT_FLAGS_ALL_FREE      (1 << 1)
 
+#ifndef BIT0
+#define BIT0 (1 << 0)
+#endif
+
 typedef struct {
     bool skip_phy_setup;
     int intr_flags;
+    uint32_t peripheral_map;  // added: newer IDF usb_host_config_t field
 } usb_host_config_t;
 
 esp_err_t usb_host_install(const usb_host_config_t *config);

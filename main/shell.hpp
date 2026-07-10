@@ -20,6 +20,9 @@ bool shell_is_ssh_active(void);
 // Load the persisted idle low-power timeout from NVS and apply it to power_mgr.
 // Call once at startup after power_mgr is initialized.
 void idle_timeout_load(void);
+// Persist / restore the display backlight brightness (NVS devicecfg/blpct).
+esp_err_t brightness_save(int percent);
+void brightness_load(void);
 
 #ifdef __cplusplus
 }

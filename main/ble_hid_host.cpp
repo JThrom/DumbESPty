@@ -17,6 +17,13 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+// ESP-Hosted: the BLE controller lives on the ESP32-C6 co-processor and must be
+// explicitly initialized + enabled over the hosted transport before NimBLE
+// sends any HCI. Without these the C6 controller never starts and every HCI
+// command times out (BLE_HS_ETIMEOUT_HCI).
+#include "esp_hosted.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -1761,6 +1768,20 @@ esp_err_t ble_hid_host_init(void) {
     reset_scheduled = false;
     ble_runtime_disabled = false;
     hci_timeout_resets = 0;
+
+#if CONFIG_IDF_TARGET_ESP32P4
+    // Bring up the BLE controller on the C6 co-processor over ESP-Hosted before
+    // starting the NimBLE host. The transport is already up from wifi_mgr_init()
+    // (esp_hosted). These are no-ops of last resort on other targets.
+    esp_err_t bt_ret = esp_hosted_bt_controller_init();
+    if (bt_ret != ESP_OK) {
+        ESP_LOGE(TAG, "esp_hosted_bt_controller_init failed: %s", esp_err_to_name(bt_ret));
+    }
+    bt_ret = esp_hosted_bt_controller_enable();
+    if (bt_ret != ESP_OK) {
+        ESP_LOGE(TAG, "esp_hosted_bt_controller_enable failed: %s", esp_err_to_name(bt_ret));
+    }
+#endif
 
     nimble_port_init();
     ble_svc_gap_init();

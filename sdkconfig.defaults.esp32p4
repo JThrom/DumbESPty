@@ -46,11 +46,25 @@ CONFIG_ESP_HOSTED_CLI_ENABLED=n
 CONFIG_ESP_HOSTED_MEM_MONITOR=n
 CONFIG_ESP_HOSTED_ENABLE_ITWT=n
 CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=40000
+# Do not hard-reboot the P4 on a transient SDIO transport failure. A serial-
+# monitor attach pulses the CrowPanel's USB-serial DTR/RTS, which triggers a
+# P4-only SW_CPU_RESET (the C6 keeps running / goes stale), so the next SDIO
+# register read fails (sdmmc 0x107). With RESTART_ON_FAILURE enabled (default)
+# that calls _h_restart_host() and loops forever until a cold power cycle. With
+# it disabled the driver logs the error and continues, recovering the C6 on the
+# next transaction. (The Waveshare P4 board gets a clean full POWERON from the
+# same action and does not need this; the difference is board reset wiring.)
+# A TRANSPORT_FAILURE event is still posted regardless of this setting.
+CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE=n
 CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=y
 CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=y
-# CrowPanel V1.1+ wires the ESP32-C6 co-processor over 4-wire SDIO
-# (D0-D3 = IO17/16/15/14). If WiFi is unstable at 1-bit, enable 4-line mode:
-# CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
+# SDIO bus width: 1-bit @ 40 MHz. CrowPanel V1.1+ wires the C6 over 4-wire SDIO
+# (D0-D3 = IO17/16/15/14), but 4-bit @ 40 MHz showed transient (self-recovering)
+# SDIO read glitches (sdmmc 0x109 in sdio_get_tx_buffer_num). 1-bit trades WiFi
+# throughput for signal-integrity margin. To go back to 4-bit: set
+# CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y / _BUS_WIDTH=4 and remove the 1-bit lines.
+CONFIG_ESP_HOSTED_SDIO_1_BIT_BUS=y
+CONFIG_ESP_HOSTED_SDIO_BUS_WIDTH=1
 
 # NimBLE host-only should use Hosted VHCI, not UART pins
 # CONFIG_BT_NIMBLE_TRANSPORT_UART is not set
