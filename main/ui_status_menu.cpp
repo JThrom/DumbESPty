@@ -600,7 +600,9 @@ esp_err_t ui_status_menu_init(lv_obj_t *parent) {
 
         s_term_color_swatch = lv_obj_create(s_expanded);
         lv_obj_set_size(s_term_color_swatch, 14, 14);
-        lv_obj_align(s_term_color_swatch, LV_ALIGN_TOP_RIGHT, 0, 34);
+        // Fixed x just past the widest label ("Text color: 255"); stays put
+        // regardless of whether the value is 1, 2, or 3 digits.
+        lv_obj_align(s_term_color_swatch, LV_ALIGN_TOP_LEFT, 132, 34);
         lv_obj_set_style_radius(s_term_color_swatch, 3, 0);
         lv_obj_set_style_border_width(s_term_color_swatch, 1, 0);
         lv_obj_set_style_border_color(s_term_color_swatch, lv_color_hex(0x2C3E50), 0);
@@ -732,9 +734,11 @@ void ui_status_menu_update(void) {
 
         if (charging) {
             // Charging: green battery body with a white lightning bolt.
+            const bool full = batt.state == BATTERY_CHARGE_FULLY_CHARGED;
             lv_label_set_text(s_icon_batt, LV_SYMBOL_CHARGE);
             lv_obj_set_style_text_color(s_icon_batt, lv_color_hex(0xFFFFFF), 0);
-            lv_label_set_text(s_status_batt, "Battery: charging");
+            lv_label_set_text(s_status_batt,
+                              full ? "Battery: charged" : "Battery: charging");
             lv_obj_set_style_text_color(s_status_batt, lv_color_hex(0x2ECC71), 0);
         } else {
             const lv_color_t color = battery_level_color(batt.level_percent);
