@@ -48,9 +48,28 @@ typedef struct {
 // (and in test setup). Marks current time as the last activity.
 void power_mgr_init(const power_mgr_hooks_t *hooks);
 
-// Record user/SSH activity. Resets the idle timer; if currently in low-power,
-// restores the saved brightness and returns to the active state immediately.
+// Record user activity (HID key, touch). Resets the idle timer; if currently in
+// low-power, restores the saved brightness and returns to the active state
+// immediately.
 void power_mark_activity(void);
+
+// Record REMOTE (SSH terminal output) activity. Unlike user activity, this
+// wakes the device only on the sleep->wake transition and does NOT keep the
+// device awake while output flows continuously:
+//   - If currently low-power: restore brightness AND reset the idle timer
+//     (a fresh full idle timeout begins from this wake).
+//   - If already active: no-op (does not reset the timer), so a continuous
+//     remote stream still sleeps after the idle timeout measured from the last
+//     real user activity.
+// Gated by the "SSH remote awake" flag: when disabled, this is a full no-op
+// (remote output neither wakes nor affects the idle timer). See
+// power_mgr_set/get_ssh_remote_awake below. Default: enabled.
+void power_mark_activity_remote(void);
+
+// Enable/disable remote (SSH output) wake behavior. Does not persist; the
+// caller (shell) owns NVS persistence. Default is enabled.
+void power_mgr_set_ssh_remote_awake(bool enabled);
+bool power_mgr_get_ssh_remote_awake(void);
 
 // Run one idle-management step. Returns the recommended loop delay in ms for
 // this iteration (short when active, long when idle). Call once per main loop.

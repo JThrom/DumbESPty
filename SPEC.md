@@ -911,6 +911,90 @@ exact rail that dips during the USB->battery handover.
   was not the cause. Brownout reset protection remains ENABLED.
 - The TEST-ONLY brownout-disable diagnostic was removed after root-causing.
 
+## Power Reduction / Battery Life Roadmap (2026-07)
+
+Investigation of battery-life improvements, tracked as discrete items so each
+can be discussed and implemented independently. Status is marked per item.
+
+Baseline observations at time of investigation:
+- The only power action on idle was turning the display backlight off
+  (`power_mgr_step`); CPU stayed at 240 MHz, the main loop kept spinning every
+  10 ms, and Wi-Fi/BLE ran at full power.
+- No `CONFIG_PM_ENABLE` was set at all, so there was zero CPU power management.
+- The device never slept while an SSH session produced output, because the RX
+  drain called `power_mark_activity()` on every drain, continuously resetting
+  the idle timer.
+- The backlight keepalive task (`crowpanel_display_p4.cpp` /
+  `waveshare_display_p4.cpp`) rewrites the backlight duty every 200 ms forever.
+
+### A. SSH output no longer blocks sleep (DONE, 2026-07)
+
+Status: IMPLEMENTED. The reported bug ("device does not sleep when connected
+to SSH") plus a configurable A3-style toggle.
+
+- Remote SSH terminal output is now REMOTE activity, distinct from user (HID /
+  touch) activity. New `power_mark_activity_remote()` in `power_mgr.cpp`:
+  - If the device is asleep: restore the backlight AND reset the idle timer (a
+    fresh full `idleTimeout` starts from the wake). No flicker.
+  - If the device is already active: no-op. It does NOT reset the timer, so a
+    continuous remote stream still sleeps after `idleTimeout` measured from the
+    last real user input. This is the desired A2 behavior.
+- `ssh_process_queue` (`ssh_client.cpp`) now calls
+  `power_mark_activity_remote()` instead of `power_mark_activity()` on drain.
+- Configurable via the `sshRemoteAwake on|off` shell command (default on),
+  gating `power_mark_activity_remote()`. When off it is a full no-op (remote
+  output neither wakes nor affects the timer). Persisted in NVS
+  `devicecfg`/`sshawake` (u8 0/1); loaded at boot by `ssh_remote_awake_load()`
+  in `console_base.cpp` after `power_install_hooks()`. NVS lives in `shell.cpp`
+  per the repo convention (keep `power_mgr.cpp` NVS-free; it is host-tested).
+- Host tests added in `test/unit/test_power_mgr.cpp` (remote wake restores
+  backlight, starts a fresh timeout, does not reset while active, disabled
+  no-op, togglable getter/setter).
+
+### B. Backlight dimming tier (before full-off) — PROPOSED
+
+Add an intermediate step: after a short idle, dim (e.g. to 10%); after the full
+`idleTimeout`, turn off. Backlight dominates draw, so this is a high perceived
+win at low risk. Would extend `power_mgr` with a second threshold + a "dim"
+state.
+
+### C. CPU DFS / automatic light sleep — PROPOSED (needs validation)
+
+No `CONFIG_PM_ENABLE` today, so this is low-hanging fruit but coex-sensitive.
+- C1. Dynamic frequency scaling (240->40 MHz idle) via `CONFIG_PM_ENABLE` +
+  `esp_pm_config` + `CONFIG_FREERTOS_USE_TICKLESS_IDLE`. Meaningful core
+  savings. Medium risk: validate SDIO (esp_hosted) + MIPI-DSI stability.
+- C2. Automatic light sleep when idle. Largest CPU savings, highest risk with
+  esp_hosted SDIO + MIPI-DSI + BLE coex on the P4; may break the SDIO link.
+  Investigate C6/hosted power-save capability before committing.
+
+### D. Slow / skip work when in low-power — PROPOSED
+
+- D1. When the backlight is off, skip `terminal_render` + `lv_timer_handler`
+  (nothing is visible), saving CPU/PSRAM bandwidth each idle iteration.
+- D2. Increase the idle loop delay (`POWER_LOOP_DELAY_IDLE_MS`, currently 100)
+  to 250 ms+ for fewer wakeups.
+- D3. Back the backlight keepalive task off (200 ms -> ~1 s) while off. Minor.
+
+### E. Wi-Fi power save — PROPOSED (verify on hosted/C6)
+
+- E1. `esp_wifi_set_ps(WIFI_PS_MIN_MODEM)` for modem sleep between DTIM
+  beacons. SSH keepalive is ~30 s so it tolerates PS. On the hosted arch the C6
+  owns the radio; verify it honors PS.
+- E2. Raise the SSH keepalive interval when idle to let Wi-Fi sleep longer.
+
+### F. BLE power — PROPOSED (coex-sensitive)
+
+- F1. Increase BLE connection interval when idle so the C6 radio wakes less.
+  Test reconnect behavior; coex-sensitive.
+
+### G. Coordinated deep-idle state — PROPOSED
+
+Combine B + C1 + D1 + E1 into staged tiers (dim -> off -> downclock -> skip
+render -> Wi-Fi PS) driven by `power_mgr`. Do after 1-5 individually validated.
+
+Risk-ordered recommended sequence: A (done) -> D1+D2 -> B -> E1 -> C1 -> C2.
+
 ## Known Quirks and Workarounds
 
 - BLE coexistence with Wi-Fi/SSH: during network acquire/release windows, BLE scan may pause and active BLE HID connection may be terminated.

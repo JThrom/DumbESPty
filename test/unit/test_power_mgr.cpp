@@ -37,6 +37,8 @@ protected:
         installHooks(true);
         // Timeout is module-static and persists across tests; reset to default.
         power_mgr_set_idle_timeout_ms(POWER_IDLE_TIMEOUT_MS);
+        // Remote-awake flag is also module-static; reset to its default (on).
+        power_mgr_set_ssh_remote_awake(true);
     }
 
     void installHooks(bool brightness_supported) {
@@ -210,6 +212,78 @@ TEST_F(PowerMgrTest, DisablingWhileIdleStopsFurtherSleepButKeepsState) {
     advance(POWER_IDLE_TIMEOUT_MS * 10);
     EXPECT_EQ(power_mgr_step(), POWER_LOOP_DELAY_ACTIVE_MS);
     EXPECT_FALSE(power_mgr_is_low_power());
+}
+
+// --- remote (SSH output) wake behavior ---------------------------------------
+
+TEST_F(PowerMgrTest, RemoteAwakeDefaultsOn) {
+    EXPECT_TRUE(power_mgr_get_ssh_remote_awake());
+}
+
+TEST_F(PowerMgrTest, RemoteWakeRestoresBacklightFromSleep) {
+    g_brightness = 70;
+    advance(POWER_IDLE_TIMEOUT_MS);
+    power_mgr_step();                       // sleep
+    EXPECT_TRUE(power_mgr_is_low_power());
+    EXPECT_EQ(g_brightness, 0);
+
+    power_mark_activity_remote();           // remote output wakes it
+    EXPECT_FALSE(power_mgr_is_low_power());
+    EXPECT_EQ(g_brightness, 70);            // restored
+}
+
+TEST_F(PowerMgrTest, RemoteWakeStartsFreshIdleTimeout) {
+    advance(POWER_IDLE_TIMEOUT_MS);
+    power_mgr_step();                       // sleep
+    EXPECT_TRUE(power_mgr_is_low_power());
+
+    power_mark_activity_remote();           // wake + reset timer
+    EXPECT_FALSE(power_mgr_is_low_power());
+
+    advance(POWER_IDLE_TIMEOUT_MS - 1);     // just short of the fresh timeout
+    EXPECT_EQ(power_mgr_step(), POWER_LOOP_DELAY_ACTIVE_MS);
+    EXPECT_FALSE(power_mgr_is_low_power());
+
+    advance(1);                             // now reaches the fresh timeout
+    EXPECT_EQ(power_mgr_step(), POWER_LOOP_DELAY_IDLE_MS);
+    EXPECT_TRUE(power_mgr_is_low_power());
+}
+
+TEST_F(PowerMgrTest, RemoteOutputWhileActiveDoesNotResetTimer) {
+    // The key A2 behavior: continuous remote output must NOT keep the device
+    // awake. While active, remote activity is a no-op on the timer.
+    advance(POWER_IDLE_TIMEOUT_MS - 5);
+    power_mark_activity_remote();           // should NOT reset the timer
+    EXPECT_EQ(g_set_calls, 0);              // and must not touch the backlight
+    advance(5);                             // reaches the original deadline
+    EXPECT_EQ(power_mgr_step(), POWER_LOOP_DELAY_IDLE_MS);
+    EXPECT_TRUE(power_mgr_is_low_power());  // slept despite remote output
+}
+
+TEST_F(PowerMgrTest, RemoteWakeDisabledIsNoOp) {
+    power_mgr_set_ssh_remote_awake(false);
+    EXPECT_FALSE(power_mgr_get_ssh_remote_awake());
+
+    g_brightness = 70;
+    advance(POWER_IDLE_TIMEOUT_MS);
+    power_mgr_step();                       // sleep
+    EXPECT_TRUE(power_mgr_is_low_power());
+
+    power_mark_activity_remote();           // disabled: no wake
+    EXPECT_TRUE(power_mgr_is_low_power());
+    EXPECT_EQ(g_brightness, 0);            // still off
+
+    // Real user activity still wakes it.
+    power_mark_activity();
+    EXPECT_FALSE(power_mgr_is_low_power());
+    EXPECT_EQ(g_brightness, 70);
+}
+
+TEST_F(PowerMgrTest, RemoteWakeTogglable) {
+    power_mgr_set_ssh_remote_awake(false);
+    EXPECT_FALSE(power_mgr_get_ssh_remote_awake());
+    power_mgr_set_ssh_remote_awake(true);
+    EXPECT_TRUE(power_mgr_get_ssh_remote_awake());
 }
 
 }  // namespace

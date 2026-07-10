@@ -243,8 +243,9 @@ extern "C" void app_main(void) {
         ESP_LOGI(TAG, "Tailscale init OK");
 
     power_install_hooks();
-    idle_timeout_load();  // apply persisted idle timeout (after power_mgr init)
-    brightness_load();    // restore persisted backlight brightness
+    idle_timeout_load();      // apply persisted idle timeout (after power_mgr init)
+    ssh_remote_awake_load();  // apply persisted "SSH output wakes device" flag
+    brightness_load();        // restore persisted backlight brightness
 
     while (1) {
         ble_hid_process_queue();

@@ -2840,9 +2840,12 @@ void ssh_process_queue(void) {
     }
 
     if (drained > 0) {
-        // SSH terminal output counts as activity: keep the screen awake while a
-        // remote session is producing output (e.g. logs, TUI redraws).
-        power_mark_activity();
+        // SSH terminal output is REMOTE activity: it wakes the screen if the
+        // device is asleep (unless sshRemoteAwake is disabled), but it does NOT
+        // keep the device awake indefinitely. A continuous remote stream still
+        // sleeps after the idle timeout measured from the last real user input.
+        // See power_mark_activity_remote() and the sshRemoteAwake command.
+        power_mark_activity_remote();
         if (s_queue_drain_budget > 0) s_queue_drain_budget--;
     }
 

@@ -17,6 +17,16 @@ uint32_t s_last_activity_ms = 0;
 uint32_t s_idle_timeout_ms = POWER_IDLE_TIMEOUT_MS;
 bool s_low_power = false;
 int s_saved_brightness = -1;
+bool s_ssh_remote_awake = true;
+
+// Restore the backlight captured at sleep entry and return to the active state.
+void wake_restore_backlight(void) {
+    if (s_have_hooks && s_hooks.brightness_supported && s_hooks.set_brightness) {
+        int restore = (s_saved_brightness > 0) ? s_saved_brightness : 25;
+        s_hooks.set_brightness(restore);
+    }
+    s_low_power = false;
+}
 
 uint32_t now_ms(void) {
     return (s_have_hooks && s_hooks.now_ms) ? s_hooks.now_ms() : 0;
@@ -39,13 +49,29 @@ void power_mgr_init(const power_mgr_hooks_t *hooks) {
 void power_mark_activity(void) {
     s_last_activity_ms = now_ms();
     if (!s_low_power) return;
+    wake_restore_backlight();
+}
 
-    // Wake: restore the brightness captured at sleep entry.
-    if (s_have_hooks && s_hooks.brightness_supported && s_hooks.set_brightness) {
-        int restore = (s_saved_brightness > 0) ? s_saved_brightness : 25;
-        s_hooks.set_brightness(restore);
-    }
-    s_low_power = false;
+void power_mark_activity_remote(void) {
+    // Disabled: remote output has no effect on power state.
+    if (!s_ssh_remote_awake) return;
+
+    // Only act on the sleep->wake transition. While already active, do NOT
+    // reset the idle timer, so a continuous remote stream still sleeps after
+    // the idle timeout measured from the last real user activity.
+    if (!s_low_power) return;
+
+    // Wake and start a fresh idle timeout from this moment.
+    s_last_activity_ms = now_ms();
+    wake_restore_backlight();
+}
+
+void power_mgr_set_ssh_remote_awake(bool enabled) {
+    s_ssh_remote_awake = enabled;
+}
+
+bool power_mgr_get_ssh_remote_awake(void) {
+    return s_ssh_remote_awake;
 }
 
 unsigned power_mgr_step(void) {

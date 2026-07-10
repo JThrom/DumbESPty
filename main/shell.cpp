@@ -1618,6 +1618,58 @@ static void cmd_idle_timeout(int argc, char **argv) {
     shell_print("\r\n  usage: idleTimeout | idleTimeout set <seconds>  (0 disables)");
 }
 
+// --- sshRemoteAwake command --------------------------------------------------
+// Shows/sets whether SSH remote terminal output wakes the device from low-power.
+// When on (default), remote output restores the backlight on the sleep->wake
+// transition (but does not keep the device awake indefinitely). When off,
+// remote output has no effect on power state. Persisted in NVS
+// ("devicecfg"/"sshawake", u8 0/1).
+static constexpr char SSH_AWAKE_KEY[] = "sshawake";
+
+static esp_err_t ssh_remote_awake_save(bool enabled) {
+    nvs_handle_t nvs = 0;
+    esp_err_t err = nvs_open(IDLE_CFG_NS, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(nvs, SSH_AWAKE_KEY, enabled ? 1 : 0);
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
+void ssh_remote_awake_load(void) {
+    nvs_handle_t nvs = 0;
+    if (nvs_open(IDLE_CFG_NS, NVS_READONLY, &nvs) != ESP_OK) return;
+    uint8_t v = 1;
+    if (nvs_get_u8(nvs, SSH_AWAKE_KEY, &v) == ESP_OK) {
+        power_mgr_set_ssh_remote_awake(v != 0);
+    }
+    nvs_close(nvs);
+}
+
+static void cmd_ssh_remote_awake(int argc, char **argv) {
+    if (argc == 1) {
+        shell_print(power_mgr_get_ssh_remote_awake()
+                        ? "\r\n  sshRemoteAwake: on (remote output wakes the screen)"
+                        : "\r\n  sshRemoteAwake: off (remote output does not wake)");
+        return;
+    }
+
+    if (argc == 2 && (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "off") == 0)) {
+        bool enabled = strcmp(argv[1], "on") == 0;
+        power_mgr_set_ssh_remote_awake(enabled);
+        esp_err_t err = ssh_remote_awake_save(enabled);
+        if (err != ESP_OK) {
+            shell_print("\r\n  applied, but failed to persist to NVS");
+            return;
+        }
+        shell_print(enabled ? "\r\n  sshRemoteAwake: on"
+                            : "\r\n  sshRemoteAwake: off");
+        return;
+    }
+
+    shell_print("\r\n  usage: sshRemoteAwake | sshRemoteAwake on|off");
+}
+
 void shell_init(terminal_t *t) {
     term = t;
 
@@ -1641,6 +1693,7 @@ void shell_init(terminal_t *t) {
     shell_register_cmd("vault", cmd_vault);
     shell_register_cmd("about", cmd_about_handler);
     shell_register_cmd("idleTimeout", cmd_idle_timeout);
+    shell_register_cmd("sshRemoteAwake", cmd_ssh_remote_awake);
 
     terminal_write(term, "$ ", -1);
 }

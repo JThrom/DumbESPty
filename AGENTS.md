@@ -207,6 +207,9 @@ a matching boot-time load in `console_base.cpp`. Existing settings:
 - Terminal fg color: `devicecfg`/`termfg` (u8); saved+set in the color slider
   callback, loaded at boot before `terminal_init`.
 - Idle timeout: `devicecfg`/`idletmo` (u32 ms); `idleTimeout` command.
+- SSH remote-output wake: `devicecfg`/`sshawake` (u8 0/1); `sshRemoteAwake
+  on|off` command (default on). Gates `power_mark_activity_remote()`. Loaded at
+  boot by `ssh_remote_awake_load()` after `power_install_hooks()`.
 - Also persisted: hostname (`devicecfg`/`hostname`), wifi profiles (`wificfg`),
   ssh identity/trust (`sshident`/`sshtrust`), tailscale (`tailscale`), secret
   vault (`vault`), BLE pairing (`blehid`).

@@ -24,6 +24,10 @@ void idle_timeout_load(void);
 esp_err_t brightness_save(int percent);
 void brightness_load(void);
 
+// Load the persisted "SSH remote output wakes device" flag from NVS and apply
+// it to power_mgr. Call once at startup after power_mgr is initialized.
+void ssh_remote_awake_load(void);
+
 #ifdef __cplusplus
 }
 #endif
