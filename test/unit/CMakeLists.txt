@@ -96,11 +96,17 @@ add_executable(unit_tests
   test_usb_hid.cpp
   test_ssh_helpers.cpp
   test_power_mgr.cpp
+  test_battery_mgr.cpp
+  test_persistence.cpp
 )
 target_include_directories(unit_tests PRIVATE ${COMMON_INCLUDES})
 target_compile_options(unit_tests PRIVATE ${COVERAGE_FLAGS})
 # test_usb_hid.cpp white-box-includes usb_hid_host.cpp; enable its keymap path.
 set_source_files_properties(test_usb_hid.cpp PROPERTIES
+  COMPILE_DEFINITIONS CONFIG_IDF_TARGET_ESP32P4=1)
+# test_battery_mgr.cpp white-box-includes battery_mgr.cpp; needs the P4 target
+# define so the driver path compiles.
+set_source_files_properties(test_battery_mgr.cpp PROPERTIES
   COMPILE_DEFINITIONS CONFIG_IDF_TARGET_ESP32P4=1)
 target_link_libraries(unit_tests
   PRIVATE firmware_under_test test_mocks GTest::gtest GTest::gtest_main
@@ -124,6 +130,8 @@ if(GCOVR_EXECUTABLE)
             ${CMAKE_BINARY_DIR}/CMakeFiles/unit_tests.dir/test_usb_hid.cpp.gcda
             ${CMAKE_BINARY_DIR}/CMakeFiles/unit_tests.dir/test_ssh_helpers.cpp.gcda
             ${CMAKE_BINARY_DIR}/CMakeFiles/unit_tests.dir/test_power_mgr.cpp.gcda
+            ${CMAKE_BINARY_DIR}/CMakeFiles/unit_tests.dir/test_battery_mgr.cpp.gcda
+            ${CMAKE_BINARY_DIR}/CMakeFiles/unit_tests.dir/test_persistence.cpp.gcda
     COMMAND ctest --output-on-failure
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/coverage
     COMMAND ${GCOVR_EXECUTABLE}

@@ -57,6 +57,9 @@ static bool s_connected = false;
 static bool s_connecting = false;
 static bool s_last_wifi_connected = false;
 static int64_t s_last_status_log_us = 0;
+// Tracks whether the last periodic tick saw Tailscale enabled, so we log exactly
+// once on the enabled->disabled transition and then stay quiet while disabled.
+static bool s_periodic_logged_enabled = true;
 static int64_t s_last_autoretry_us = 0;
 static uint32_t s_secret_store_ok = 0;
 static uint32_t s_secret_store_fail = 0;
@@ -538,11 +541,21 @@ void tailscale_mgr_process_queue(void) {
 
     ts_sync_state();
 
+    // Only emit the periodic status log while Tailscale is enabled. When it is
+    // disabled there is nothing to report and the 15s log just spams the console
+    // (and looks like it correlates with unrelated async errors). Still log once
+    // on the enabled->disabled transition so the state change is visible.
     const int64_t now_us = esp_timer_get_time();
-    if (now_us - s_last_status_log_us >= TS_STATUS_LOG_INTERVAL_US) {
-        ts_log_status("periodic");
+    if (s_cfg.enabled) {
+        if (now_us - s_last_status_log_us >= TS_STATUS_LOG_INTERVAL_US) {
+            ts_log_status("periodic");
+            s_last_status_log_us = now_us;
+        }
+    } else if (s_periodic_logged_enabled) {
+        ts_log_status("disabled");
         s_last_status_log_us = now_us;
     }
+    s_periodic_logged_enabled = s_cfg.enabled;
 }
 
 bool tailscale_mgr_is_enabled(void) {

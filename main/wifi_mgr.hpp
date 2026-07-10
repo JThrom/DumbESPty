@@ -14,6 +14,9 @@ esp_err_t wifi_mgr_disconnect(void);
 bool     wifi_mgr_is_connected(void);
 const char *wifi_mgr_get_ssid(void);
 void     wifi_mgr_get_status(char *buf, size_t len);
+// Current associated-AP RSSI in dBm. Returns true and sets *rssi_dbm on
+// success; false if not connected or the query failed.
+bool     wifi_mgr_get_rssi(int *rssi_dbm);
 void     wifi_mgr_process_queue(void);
 int      wifi_mgr_get_saved_ssids(char out[][33], int max_entries);
 esp_err_t wifi_mgr_apply_hostname(const char *hostname);

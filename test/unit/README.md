@@ -21,6 +21,8 @@ the sources reference. The covered logic includes:
 | `main/usb_hid_host.cpp` | USB HID boot-keyboard keycode → ASCII mapping (shift/ctrl/arrows/keypad), report de-duplication |
 | `main/ssh_client.cpp` | transport return-code decoding, FNV-1a trust-key hashing, tailnet IPv4 detection, host-key method-preference ordering, SHA256 fingerprint formatting, DSR fast-query filtering |
 | `main/power_mgr.cpp` | idle low-power state machine: timeout boundary, backlight off/restore, brightness save, idempotent steps, unsupported-backlight path, ms-clock wraparound, runtime-configurable timeout, and the disabled (`0`) timeout (clock + backlight injected via hooks) |
+| `main/battery_mgr.cpp` | STC8H battery register-block parsing (voltage/level/state byte offsets, level clamp, out-of-range state coercion), charging-state predicate, and the public init/read API driven against a host I2C mock (probe fail, null bus, read-before-init, cache priming) |
+| NVS persistence contract | `test_persistence.cpp`: brightness (`devicecfg`/`blpct`) u8 save/load round-trip, missing-key-preserves-default (the brightness-reset bug's failure mode), namespace coexistence with idle-timeout/term-color keys, and overwrite |
 
 Coverage numbers for big files (e.g. `terminal.cpp`, `ssh_client.cpp`) are
 intentionally partial: the uncovered lines are the LVGL draw path and the live
@@ -66,9 +68,11 @@ test/unit/
   test_usb_hid.cpp      # USB HID keymap tests (white-box include of source)
   test_ssh_helpers.cpp  # SSH pure-helper tests (white-box include of source)
   test_power_mgr.cpp    # idle low-power state machine tests (injected fakes)
+  test_battery_mgr.cpp  # STC8H battery parse + API tests (white-box + I2C mock)
+  test_persistence.cpp  # NVS save/load contract (brightness + shared namespace)
   test_support.hpp      # shared test helpers
   mocks/                # mock headers + stub implementations for SDK symbols
-    esp_*.h, nvs.h, lvgl.h, libssh2.h, freertos/*, usb/*, lwip/*, mbedtls/*
+    esp_*.h, nvs.h, lvgl.h, libssh2.h, freertos/*, usb/*, lwip/*, mbedtls/*, driver/*
     stubs_esp.cpp       # in-memory NVS, heap_caps, MAC, timer, esp_err
     stubs_freertos.cpp  # mutex/queue/task mocks
     stubs_lvgl.cpp      # LVGL canvas/draw-buffer stubs
@@ -78,10 +82,13 @@ test/unit/
 
 ## Notes for maintainers
 
-- `test_usb_hid.cpp` and `test_ssh_helpers.cpp` `#include` the production `.cpp`
-  directly (white-box) to reach file-local `static` functions. Those two
-  sources are therefore **not** part of the `firmware_under_test` library to
-  avoid duplicate symbols.
+- `test_usb_hid.cpp`, `test_ssh_helpers.cpp`, and `test_battery_mgr.cpp`
+  `#include` the production `.cpp` directly (white-box) to reach file-local
+  `static` functions. Those sources are therefore **not** part of the
+  `firmware_under_test` library to avoid duplicate symbols.
+- `test_battery_mgr.cpp` uses the host I2C mock (`mocks/driver/i2c_master.h` +
+  `i2c_*` stubs in `stubs_esp.cpp`) which emulates the STC8H's single-byte
+  register reads via a canned register table (`i2c_mock_set_reg`).
 - The mock headers shadow real SDK headers via include-path ordering (the
   `mocks/` dir is first). They model only the symbols the tested sources touch;
   extend them as coverage grows.

@@ -41,6 +41,30 @@ Optional monitor:
 idf.py -p /dev/ttyACM0 monitor
 ```
 
+## Host Unit Tests
+
+Native (host gcc/g++) unit tests of the firmware's hardware-independent logic
+live in `test/unit/`. They do NOT need ESP-IDF or hardware — SDK/RTOS symbols
+are satisfied by mocks under `test/unit/mocks/`. Run them after logic changes.
+
+```bash
+test/unit/run.sh            # configure, build, run (ctest), + coverage report
+test/unit/run.sh --no-cov   # build + run only (faster; no gcovr needed)
+```
+
+- Requires CMake >= 3.16 and a C++17 compiler; the coverage report needs
+  `gcovr` (`pip install --user gcovr`). GoogleTest is fetched automatically.
+- Build dir: `build/unit/`. Coverage output: `build/unit/coverage/index.html`
+  (HTML), `coverage.xml` (Cobertura), `coverage.txt` (summary).
+- Current suite: 134 tests covering terminal parser, hostname, USB HID keymap,
+  SSH helpers, idle power manager, STC8H battery parsing/API
+  (`test_battery_mgr.cpp`), and the NVS persistence contract
+  (`test_persistence.cpp`). All must pass.
+- Some tests white-box `#include` the production `.cpp` (usb_hid_host,
+  ssh_client, battery_mgr) to reach file-local statics; those sources are kept
+  out of the `firmware_under_test` library to avoid duplicate symbols. See
+  `test/unit/README.md` for scope, layout, and how to extend the mocks.
+
 ## Development Process (Current)
 
 - The user handles serial monitor capture manually after each build/flash cycle.
@@ -59,6 +83,7 @@ Core modules in active use:
 - `main/shell.cpp`, `main/shell.hpp`
 - `main/wifi_mgr.cpp`, `main/wifi_mgr.hpp`
 - `main/power_mgr.cpp`, `main/power_mgr.hpp`
+- `main/battery_mgr.cpp`, `main/battery_mgr.hpp` (STC8H I2C battery monitor)
 - `main/ble_hid_host.cpp`, `main/ble_hid_host.hpp`
 - `main/usb_hid_host.cpp`, `main/usb_hid_host.hpp`
 - `main/coex_manager.cpp`, `main/coex_manager_stub.cpp`, `main/coex_manager.hpp`
@@ -158,6 +183,34 @@ Build reproducibility warning:
 
 3. Intermittent SSH runtime `rc=-4` disconnects (see `SPEC.md`).
 
+4. Serial-monitor-attach reset/boot-loop (CrowPanel hardware quirk, open):
+   - Attaching the monitor pulses the CrowPanel USB-serial (WCH CH343) DTR/RTS,
+     causing a P4-only `SW_CPU_RESET` while the C6 keeps running (stale), so the
+     next SDIO read fails (`0x107`). The Waveshare P4 board gets a clean
+     `POWERON` from the same action and does not loop — it is a board reset-
+     wiring difference, not firmware-fixable. Workaround: power-cycle AFTER the
+     monitor connects, or use a no-reset monitor. See `SPEC.md` section 10.
+
+5. SDIO `0x109` transients at 4-bit/40 MHz (mitigated by 1-bit; see `SPEC.md`
+   section 9). Self-recovering; link is currently 1-bit @ 40 MHz.
+
+## Settings Persistence (NVS)
+
+All user-configurable settings persist in NVS and are restored at boot. When
+adding a new one, keep NVS writes in `shell.cpp` (or the owning module) and add
+a matching boot-time load in `console_base.cpp`. Existing settings:
+- Display brightness: `devicecfg`/`blpct` (u8 0-100). Saved by the brightness
+  slider on `LV_EVENT_RELEASED` via `brightness_save()`; restored at boot by
+  `brightness_load()` (`shell.cpp`), called from `console_base.cpp`. Do not
+  regress this — brightness previously reset to the hardcoded 25% each boot
+  because it was never saved/loaded.
+- Terminal fg color: `devicecfg`/`termfg` (u8); saved+set in the color slider
+  callback, loaded at boot before `terminal_init`.
+- Idle timeout: `devicecfg`/`idletmo` (u32 ms); `idleTimeout` command.
+- Also persisted: hostname (`devicecfg`/`hostname`), wifi profiles (`wificfg`),
+  ssh identity/trust (`sshident`/`sshtrust`), tailscale (`tailscale`), secret
+  vault (`vault`), BLE pairing (`blehid`).
+
 ## SSH Authentication & Trust (implemented)
 
 Full supported-mode reference is in `SPEC.md` "SSH Authentication & Trust".
@@ -230,11 +283,47 @@ Summary of what exists; do not regress these:
   - Removing placeholder entries shifts punctuation mappings and breaks `/`,
     `;`, and related keys.
 
+## ESP32-C6 Co-Processor Firmware (ESP-Hosted)
+
+- WiFi + BLE on the P4 run through the ESP32-C6 over ESP-Hosted (SDIO). The C6
+  runs a separate "slave" firmware (`network_adapter`) that must be
+  version-compatible (major.minor) with the host `esp_hosted` component.
+- Boards may ship with old C6 slave firmware (e.g. 2.3.0). The host component is
+  2.12.9. A stale C6 causes SDIO/RPC timeouts (`sdmmc_send_cmd 0x107/0x109`,
+  "co-proc unresponsive"). Upgrade the C6 via ESP-Hosted's
+  `host_performs_slave_ota` example (OTA over SDIO; no C6 UART header exists on
+  the CrowPanel). Elecrow ships this tool under
+  `example/.../Upgrade P4 to C6 firmware/`. Build the matching slave from
+  `managed_components/espressif__esp_hosted/slave` (`idf.py set-target esp32c6`).
+  On IDF v6.1-dev, force `H_OTA_CHECK_IMAGE_VALIDITY 0` in the slave's
+  `slave_config.h` (the `esp_ota_check_image_validity` API is absent in that dev
+  snapshot).
+
+## BLE Bring-Up on ESP-Hosted (Critical, Do Not Regress)
+
+- The BLE controller lives on the C6. Before `nimble_port_init()`, the host MUST
+  call `esp_hosted_bt_controller_init()` then `esp_hosted_bt_controller_enable()`
+  (see `ble_hid_host_init` in `main/ble_hid_host.cpp`, guarded by
+  `CONFIG_IDF_TARGET_ESP32P4`, `#include "esp_hosted.h"`). Without these the C6
+  BLE controller never starts and every NimBLE HCI command times out
+  (`BLE_HS_ETIMEOUT_HCI`, "HCI wait for ack returned 19"). This was the actual
+  root cause of BLE keyboards not working; keep the calls.
+
 ## Coexistence Quirk (Current)
 
 - BLE keyboard may disconnect or pause after Wi-Fi connect / SSH activity.
 - This is expected with current coexistence acquire/release behavior.
 - In practice, press any key on the keyboard to wake and trigger reconnect.
+- Serial-monitor attach pulses the CrowPanel USB-serial DTR/RTS and triggers a
+  P4-only `SW_CPU_RESET`, leaving the C6 stale (`sdmmc_send_cmd 0x107`).
+  `ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE` is currently DISABLED so the driver
+  logs and continues instead of hard-rebooting, but the loop is not fully
+  eliminated on this board (hardware reset-wiring difference vs Waveshare, which
+  gets a clean POWERON). Power-cycle AFTER the monitor connects, or use a
+  no-reset monitor. See `SPEC.md` sections 9-10.
+- SDIO link is 1-bit @ 40 MHz (`sdkconfig.defaults.esp32p4`); 4-bit/40 MHz
+  showed self-recovering `0x109` transients. Do not switch back to 4-bit
+  without re-testing link stability.
 
 ## Regressions to Avoid
 

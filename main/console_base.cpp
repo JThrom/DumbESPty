@@ -244,6 +244,7 @@ extern "C" void app_main(void) {
 
     power_install_hooks();
     idle_timeout_load();  // apply persisted idle timeout (after power_mgr init)
+    brightness_load();    // restore persisted backlight brightness
 
     while (1) {
         ble_hid_process_queue();
