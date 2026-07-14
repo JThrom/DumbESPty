@@ -467,3 +467,11 @@ esp_err_t waveshare_display_set_brightness(int percent) {
     apply_backlight_percent(s_bl_percent);
     return ESP_OK;
 }
+
+// No-op for now on the Waveshare P4 backend: panel sleep is only validated on
+// the primary CrowPanel board. Backlight-off already handles this board's idle
+// state. Implement the EK79007 SLPIN/SLPOUT path here too once HW-validated.
+esp_err_t waveshare_display_panel_sleep(bool sleep) {
+    (void)sleep;
+    return ESP_OK;
+}

@@ -63,6 +63,7 @@ static void power_install_hooks(void) {
     hooks.get_brightness = waveshare_display_get_brightness;
     hooks.set_brightness = [](int p) { waveshare_display_set_brightness(p); };
     hooks.brightness_supported = waveshare_display_brightness_supported();
+    hooks.panel_sleep = [](bool s) { waveshare_display_panel_sleep(s); };
     power_mgr_init(&hooks);
 }
 

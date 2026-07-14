@@ -75,5 +75,14 @@ CONFIG_ESP_HOSTED_SDIO_BUS_WIDTH=1
 # lives in the Waveshare overlay (sdkconfig.defaults.waveshare_p4_7).
 CONFIG_ESP_BROWNOUT_DET=y
 
+# Power management (DFS / CONFIG_PM_ENABLE) was investigated and REVERTED
+# (2026-07). The MIPI-DSI DPI panel driver holds an ESP_PM_CPU_FREQ_MAX pm lock
+# continuously for the display's lifetime (mandatory for PSRAM framebuffer
+# scanout in video mode; esp_lcd_panel_dpi.c). With the display on, that lock
+# pins the CPU at max, so DFS never scales down (confirmed via CONFIG_PM_PROFILING
+# + a pmstats command: CPU sat at 360 MHz 100% of idle time). DFS therefore
+# gave zero battery benefit while adding APB-lock complexity and SDIO risk, so
+# CONFIG_PM_ENABLE is intentionally left OFF. See SPEC.md item C1.
+
 # LVGL
 CONFIG_LV_USE_GIF=y

@@ -16,6 +16,7 @@
 #include "esp_heap_caps.h"
 #include "esp_lcd_ek79007.h"
 #include "esp_lcd_mipi_dsi.h"
+#include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_ldo_regulator.h"
 #include "esp_log.h"
@@ -374,5 +375,24 @@ int waveshare_display_get_brightness(void) {
 esp_err_t waveshare_display_set_brightness(int percent) {
     s_bl_percent = clamp_percent(percent);
     apply_backlight_percent(s_bl_percent);
+    return ESP_OK;
+}
+
+// Panel sleep is a NO-OP on this board. The EK79007 runs in MIPI-DSI VIDEO
+// (DPI) mode: the panel is driven continuously by the pixel stream and its
+// driver init never issues DISPON, so the panel does not operate in a
+// DCS-controlled display-on/off state. Attempting firmware DCS power control
+// was a dead end on this panel:
+//   - SLPIN/SLPOUT reset the tuned vendor registers (0x80..0x86) and left a
+//     residual edge "halo"; re-sending the init block did not fully clear it.
+//   - Adding SWRESET on wake broke wake entirely (panel never came back).
+//   - DISPOFF/DISPON alone made the halo extremely bright (the DPI video stream
+//     conflicts with DCS display on/off on a video-mode panel).
+// Idle power is therefore handled by backlight-off only (see power_mgr). Any
+// real further saving requires the heavier phase-2 teardown (release the DSI
+// PHY / panel LDO rails + del the DSI bus, re-init on wake), which is tracked
+// separately in SPEC.md and NOT attempted here.
+esp_err_t waveshare_display_panel_sleep(bool sleep) {
+    (void)sleep;
     return ESP_OK;
 }

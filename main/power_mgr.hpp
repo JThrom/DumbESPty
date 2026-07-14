@@ -37,11 +37,16 @@ extern "C" {
 //   get_brightness()      -> current backlight percent (0..100).
 //   set_brightness(p)     -> apply backlight percent (0 == off).
 //   brightness_supported  -> if false, backlight control is skipped.
+//   panel_sleep(s)        -> put the display panel into (s=true) / out of
+//                            (s=false) its low-power sleep state. Optional
+//                            (may be NULL); called on the sleep-enter and wake
+//                            transitions in addition to set_brightness.
 typedef struct {
     uint32_t (*now_ms)(void);
     int (*get_brightness)(void);
     void (*set_brightness)(int percent);
     bool brightness_supported;
+    void (*panel_sleep)(bool sleep);
 } power_mgr_hooks_t;
 
 // Install the hooks and reset internal state to "active". Call once at startup

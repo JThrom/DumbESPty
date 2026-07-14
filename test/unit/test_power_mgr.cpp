@@ -18,6 +18,8 @@ uint32_t g_now = 0;
 int g_brightness = 25;
 int g_set_calls = 0;
 int g_last_set = -999;
+int g_panel_sleep_calls = 0;
+int g_panel_last_sleep = -1;  // -1 none, 0 wake, 1 sleep
 
 uint32_t fake_now_ms(void) { return g_now; }
 int fake_get_brightness(void) { return g_brightness; }
@@ -25,6 +27,10 @@ void fake_set_brightness(int p) {
     g_set_calls++;
     g_last_set = p;
     g_brightness = p;
+}
+void fake_panel_sleep(bool s) {
+    g_panel_sleep_calls++;
+    g_panel_last_sleep = s ? 1 : 0;
 }
 
 class PowerMgrTest : public ::testing::Test {
@@ -34,6 +40,8 @@ protected:
         g_brightness = 25;
         g_set_calls = 0;
         g_last_set = -999;
+        g_panel_sleep_calls = 0;
+        g_panel_last_sleep = -1;
         installHooks(true);
         // Timeout is module-static and persists across tests; reset to default.
         power_mgr_set_idle_timeout_ms(POWER_IDLE_TIMEOUT_MS);
@@ -47,6 +55,7 @@ protected:
         hooks.get_brightness = fake_get_brightness;
         hooks.set_brightness = fake_set_brightness;
         hooks.brightness_supported = brightness_supported;
+        hooks.panel_sleep = fake_panel_sleep;
         power_mgr_init(&hooks);
     }
 
@@ -212,6 +221,53 @@ TEST_F(PowerMgrTest, DisablingWhileIdleStopsFurtherSleepButKeepsState) {
     advance(POWER_IDLE_TIMEOUT_MS * 10);
     EXPECT_EQ(power_mgr_step(), POWER_LOOP_DELAY_ACTIVE_MS);
     EXPECT_FALSE(power_mgr_is_low_power());
+}
+
+// --- panel sleep hook --------------------------------------------------------
+
+TEST_F(PowerMgrTest, PanelSleepsOnIdleEntry) {
+    advance(POWER_IDLE_TIMEOUT_MS);
+    power_mgr_step();
+    EXPECT_TRUE(power_mgr_is_low_power());
+    EXPECT_EQ(g_panel_last_sleep, 1);      // panel put to sleep
+    EXPECT_EQ(g_panel_sleep_calls, 1);
+}
+
+TEST_F(PowerMgrTest, PanelWakesOnActivity) {
+    advance(POWER_IDLE_TIMEOUT_MS);
+    power_mgr_step();                       // sleep (panel sleep=1)
+    power_mark_activity();                  // wake
+    EXPECT_FALSE(power_mgr_is_low_power());
+    EXPECT_EQ(g_panel_last_sleep, 0);       // panel woken
+    EXPECT_EQ(g_panel_sleep_calls, 2);      // one sleep + one wake
+}
+
+TEST_F(PowerMgrTest, PanelWakesOnRemoteOutput) {
+    advance(POWER_IDLE_TIMEOUT_MS);
+    power_mgr_step();                       // sleep
+    power_mark_activity_remote();           // remote wake
+    EXPECT_FALSE(power_mgr_is_low_power());
+    EXPECT_EQ(g_panel_last_sleep, 0);
+    EXPECT_EQ(g_panel_sleep_calls, 2);
+}
+
+TEST_F(PowerMgrTest, NoPanelSleepHookIsSafe) {
+    // Hook omitted (NULL): must not crash and state machine still works.
+    power_mgr_hooks_t hooks = {};
+    hooks.now_ms = fake_now_ms;
+    hooks.get_brightness = fake_get_brightness;
+    hooks.set_brightness = fake_set_brightness;
+    hooks.brightness_supported = true;
+    hooks.panel_sleep = nullptr;
+    power_mgr_init(&hooks);
+    power_mgr_set_idle_timeout_ms(POWER_IDLE_TIMEOUT_MS);
+
+    advance(POWER_IDLE_TIMEOUT_MS);
+    power_mgr_step();
+    EXPECT_TRUE(power_mgr_is_low_power());
+    power_mark_activity();
+    EXPECT_FALSE(power_mgr_is_low_power());
+    EXPECT_EQ(g_panel_sleep_calls, 0);      // never called (NULL hook)
 }
 
 // --- remote (SSH output) wake behavior ---------------------------------------

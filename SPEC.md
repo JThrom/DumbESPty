@@ -951,6 +951,93 @@ to SSH") plus a configurable A3-style toggle.
   backlight, starts a fresh timeout, does not reset while active, disabled
   no-op, togglable getter/setter).
 
+### Panel sleep on idle (lightweight display power-down) — ATTEMPTED, REVERTED (2026-07)
+
+RESULT: dead end on this panel. `waveshare_display_panel_sleep()` is now a
+NO-OP; idle power is handled by backlight-off only. Do NOT re-attempt firmware
+DCS power control on this panel without reading the findings below.
+
+Why it failed: the EK79007 runs in MIPI-DSI VIDEO (DPI) mode — the panel is
+driven continuously by the pixel stream and the driver's init never issues
+`DISPON`. The panel does not operate in a DCS-controlled display-on/off state,
+so DCS power commands conflict with the live DPI stream. Progression of
+attempts (all on the CrowPanel EK79007):
+- `DISPOFF (0x28)` + `SLPIN (0x10)` on sleep, `SLPOUT (0x11)` + `DISPON (0x29)`
+  on wake: measured a real ~0.03 A saving (0.14 A -> 0.11 A screen-off) BUT
+  introduced a white edge/corner "halo" when awake. SLPIN resets the tuned
+  vendor registers (0x80..0x86) / analog state.
+- Re-sending Elecrow's vendor init block (0x80..0x86) on wake: halo reduced but
+  still visible.
+- Adding `SWRESET (0x01)` before re-init on wake: halo remained AND the panel
+  stopped waking at all.
+- `DISPOFF`/`DISPON` only (no SLPIN/SWRESET): halo became extremely bright.
+
+Conclusion: DCS display on/off is the wrong lever for a video-mode DPI panel.
+The only viable display power saving beyond backlight-off is the heavier
+phase-2 teardown (see below). The `panel_sleep` plumbing (shared-interface
+function + `power_mgr` hook + `console_base` wiring) is kept as a NO-OP so the
+mechanism exists if phase 2 is done, but the CrowPanel/Waveshare backends
+return `ESP_OK` without touching the panel.
+
+Phase 2 (NOT attempted — high risk, deferred): release the DSI PHY LDO
+(chan 3) + panel LDO (chan 4), `esp_lcd_panel_del` + `esp_lcd_del_dsi_bus` on
+sleep, full re-init on wake (>=120 ms + PHY bring-up; also needs a stop path
+for the backlight keepalive task). This is the only path that removes the
+DSI-PHY/LDO share of the ~0.14 A floor, but it tears down and rebuilds the
+SPEC-flagged fragile MIPI-DSI subsystem at runtime. Since the earlier SLPIN
+experiment showed the panel-driver portion of the draw is only ~0.03 A, the
+larger share is the LDO rails / DSI PHY / PSRAM / C6 — measure whether phase 2
+is worth the risk before attempting.
+
+--- superseded notes below (kept for reference) ---
+
+### Panel sleep on idle (lightweight display power-down) — superseded
+
+Motivation: USB power-monitor measurements (battery removed, 5 V rail) showed
+CPU DFS (C1) had negligible effect because the idle draw is dominated by static
+board power, not CPU frequency:
+
+| State | Current |
+|-------|---------|
+| WiFi off, screen on 5% | 0.19 A |
+| WiFi off, screen off 0% | 0.14 A |
+| WiFi on, screen on 5% | 0.19-0.21 A |
+| WiFi+SSH, screen on 5% | 0.23 A |
+| WiFi+SSH, screen off 0% | 0.19 A |
+| WiFi+SSH, screen on 5%, scrolling | 0.25 A |
+
+Backlight off saves ~0.05 A; scrolling (CPU/render load) adds only ~0.02 A over
+idle-lit, confirming CPU freq is the smallest lever. The ~0.14 A floor is
+static: DSI PHY LDO (2500 mV), panel LDO (3300 mV), the DPI scan-out engine,
+32 MB PSRAM, and the always-on C6. Backlight-off previously left ALL of the
+panel/DSI/LDO stack fully powered.
+
+Phase 1 (this change, low risk): send the panel's MIPI-DCS sleep commands so
+its internal source drivers stop, without tearing down the DSI PHY or LDO rails.
+- New `waveshare_display_panel_sleep(bool)` in the shared interface
+  (`main/include/waveshare_display.hpp`). CrowPanel backend
+  (`crowpanel_display_p4.cpp`) issues `DISPOFF (0x28)` + `SLPIN (0x10)` on sleep
+  and `SLPOUT (0x11)` + 120 ms settle + `DISPON (0x29)` on wake, via
+  `esp_lcd_panel_io_tx_param` on the DBI IO handle (the EK79007 driver exposes
+  no `disp_on_off`/`disp_sleep`). Waveshare P4 and legacy S3 backends implement
+  it as a no-op for now (panel sleep only validated on the primary board).
+- Driven by `power_mgr` via a new optional `panel_sleep` hook in
+  `power_mgr_hooks_t` (NULL-safe; host-unit-tested). On idle entry: backlight
+  off, then `panel_sleep(true)`. On wake: `panel_sleep(false)` first (panel
+  needs its 120 ms settle and should be displaying before the backlight returns)
+  then restore brightness. Wired in `console_base.cpp` `power_install_hooks`.
+- Does NOT release the DSI PHY / panel LDOs (chan 3/4) or delete the DSI bus.
+  If HW measurement shows the panel-sleep alone does not move the ~0.14 A floor
+  much, phase 2 is the heavier teardown: `esp_lcd_panel_del` +
+  `esp_lcd_del_dsi_bus` + `esp_ldo_release_channel` on both rails, re-init on
+  wake (>=120 ms + PHY bring-up cost; also needs a stop path for the currently
+  unstoppable backlight keepalive task). That path touches the SPEC-flagged
+  fragile MIPI-DSI subsystem and is deferred pending phase-1 measurement.
+
+HW validation checklist (pending): measure idle-asleep current with panel sleep
+vs. backlight-only; confirm the panel wakes cleanly (no corruption) on key/
+touch/SSH output; confirm the 120 ms wake latency is acceptable.
+
 ### B. Backlight dimming tier (before full-off) — PROPOSED
 
 Add an intermediate step: after a short idle, dim (e.g. to 10%); after the full
@@ -958,15 +1045,66 @@ Add an intermediate step: after a short idle, dim (e.g. to 10%); after the full
 win at low risk. Would extend `power_mgr` with a second threshold + a "dim"
 state.
 
-### C. CPU DFS / automatic light sleep — PROPOSED (needs validation)
+### C. CPU DFS / automatic light sleep
 
-No `CONFIG_PM_ENABLE` today, so this is low-hanging fruit but coex-sensitive.
-- C1. Dynamic frequency scaling (240->40 MHz idle) via `CONFIG_PM_ENABLE` +
-  `esp_pm_config` + `CONFIG_FREERTOS_USE_TICKLESS_IDLE`. Meaningful core
-  savings. Medium risk: validate SDIO (esp_hosted) + MIPI-DSI stability.
+- C1. Dynamic frequency scaling — INVESTIGATED and REVERTED (2026-07). Verdict:
+  DFS provides ZERO benefit on this board while the display is on, and is
+  disabled (`CONFIG_PM_ENABLE` off).
+  - Root reason (definitive, proven on hardware): the MIPI-DSI DPI panel driver
+    (`esp_lcd_panel_dpi.c:285-288`) creates and CONTINUOUSLY HOLDS an
+    `ESP_PM_CPU_FREQ_MAX` pm lock for the entire display lifetime — mandatory,
+    because a video-mode DPI panel DMAs the framebuffer out of PSRAM every frame
+    and needs full PSRAM/CPU/MEM bandwidth. While that lock is held the CPU
+    cannot leave its max step.
+  - Proven with `CONFIG_PM_PROFILING` + a temporary `pmstats` shell command
+    (dumped `esp_pm_dump_locks` / current freq to the on-screen terminal so it
+    could be read without a serial monitor, which would itself keep the device
+    awake): the CPU sat at 360 MHz 100% of idle time, on both USB and battery
+    power, with the BLE keyboard off. This matched the earlier power-monitor
+    data (scrolling added only ~0.02 A over idle-lit).
+  - Halo aside: enabling PM also initially caused a bright edge "halo". Cause is
+    NOT the pixel clock (DPI/PHY clocks are SPLL/XTAL-derived, DFS-immune); it
+    was the APB/SYS bus (which tracks CPU freq on the P4) dropping at the low
+    DFS step and starving the DSI bridge FIFO. An `ESP_PM_APB_FREQ_MAX` lock
+    fixed the halo — but since DFS can't scale the CPU anyway (above), the whole
+    path was reverted rather than kept.
+  - Conclusion: CPU DFS is only useful on this board if the DPI panel (and its
+    CPU_MAX lock) is released — i.e. the phase-2 display teardown. Every
+    display-power lever converges on stopping the DPI scanout. The temporary
+    `pmstats` command and `CONFIG_PM_PROFILING`/`CONFIG_PM_ENABLE` were removed.
+    Next battery effort should target either that phase-2 teardown or the
+    always-on C6 radio (E1) — not CPU DFS on its own.
+  - `CONFIG_PM_ENABLE=y` + `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y` in
+    `sdkconfig.defaults.esp32p4`. Runtime config in `console_base.cpp`
+    (`configure_dynamic_freq_scaling`, called after `power_install_hooks()`):
+    `esp_pm_configure({max_freq_mhz=360, min_freq_mhz=40,
+    light_sleep_enable=false})`, guarded by `CONFIG_PM_ENABLE` +
+    `CONFIG_IDF_TARGET_ESP32P4`.
+  - Note: the CPU peak is 360 MHz on this P4/IDF (not the 240 written in older
+    notes). min is the 40 MHz XTAL floor (PLL gated when idle).
+  - `CONFIG_FREERTOS_USE_TICKLESS_IDLE` is deliberately LEFT OFF. Tickless /
+    light sleep is the higher-risk path for the fragile esp_hosted SDIO link
+    (1-bit @ 40 MHz, run conservatively for margin) and MIPI-DSI. DFS-only lets
+    peripheral drivers hold `ESP_PM_APB_FREQ_MAX` locks during transfers while
+    the CPU still scales down between task wakes.
+  - APB caveat: the backlight LEDC timer (`LEDC_AUTO_CLK`, 30 kHz @ 11-bit,
+    needs a >=61 MHz source so it cannot use the 40 MHz XTAL) holds an APB PM
+    lock whenever PWM is active. Since the backlight keepalive task keeps PWM
+    running while the screen is on, APB stays pinned high in that window; DFS
+    then saves on CPU core frequency but not APB while lit. When the screen is
+    off (idle low-power), the backlight is off and that lock releases. This is
+    acceptable for C1; revisit if profiling shows APB dominates. Do NOT pin the
+    LEDC source to XTAL — 40 MHz is too low for 30 kHz @ 11-bit and breaks the
+    timer.
+  - HW validation checklist (pending user test): SSH link stability (no new
+    `sdmmc 0x109/0x107`), display integrity (no MIPI-DSI tearing/corruption),
+    backlight steadiness (no PWM-frequency flicker), BLE keyboard reconnect,
+    and measured idle battery drain vs. the pre-DFS baseline.
 - C2. Automatic light sleep when idle. Largest CPU savings, highest risk with
   esp_hosted SDIO + MIPI-DSI + BLE coex on the P4; may break the SDIO link.
-  Investigate C6/hosted power-save capability before committing.
+  Investigate C6/hosted power-save capability before committing. Gate the fixed
+  10 ms `lv_tick` and 200 ms backlight keepalive wakes (D1/D3) first, or
+  tickless idle is largely defeated.
 
 ### D. Slow / skip work when in low-power — PROPOSED
 

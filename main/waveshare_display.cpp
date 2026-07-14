@@ -151,3 +151,9 @@ esp_err_t waveshare_display_set_brightness(int percent) {
     (void)percent;
     return ESP_ERR_NOT_SUPPORTED;
 }
+
+// Legacy S3 RGB backend: no panel sleep state exposed here; no-op.
+esp_err_t waveshare_display_panel_sleep(bool sleep) {
+    (void)sleep;
+    return ESP_OK;
+}

@@ -21,6 +21,11 @@ bool s_ssh_remote_awake = true;
 
 // Restore the backlight captured at sleep entry and return to the active state.
 void wake_restore_backlight(void) {
+    // Wake the panel first (it may need a settle delay) so it is displaying
+    // before the backlight turns back on, avoiding a flash of a blank panel.
+    if (s_have_hooks && s_hooks.panel_sleep) {
+        s_hooks.panel_sleep(false);
+    }
     if (s_have_hooks && s_hooks.brightness_supported && s_hooks.set_brightness) {
         int restore = (s_saved_brightness > 0) ? s_saved_brightness : 25;
         s_hooks.set_brightness(restore);
@@ -89,6 +94,11 @@ unsigned power_mgr_step(void) {
             s_hooks.get_brightness && s_hooks.set_brightness) {
             s_saved_brightness = s_hooks.get_brightness();
             s_hooks.set_brightness(0);  // backlight off
+        }
+        // Then put the panel itself to sleep (backlight already off, so no
+        // visible artifact from stopping the panel source drivers).
+        if (s_have_hooks && s_hooks.panel_sleep) {
+            s_hooks.panel_sleep(true);
         }
         s_low_power = true;
     }
