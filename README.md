@@ -1,3 +1,12 @@
+> # ⚠️ This repository has been renamed to DESPOT
+>
+> **DumbESPty is now DESPOT.** This repo is archived and read-only.
+> All future development continues at:
+>
+> ### 👉 https://github.com/JThrom/DESPOT
+>
+> Please update your bookmarks, remotes, and references.
+
 ```text
 8888888b.                         888      8888888888 .d8888b.  8888888b.  888
 888  "Y88b                        888      888       d88P  Y88b 888   Y88b 888
